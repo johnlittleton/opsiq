@@ -11,6 +11,8 @@ import { ChildProcess, spawn } from 'child_process';
 // Use factory to switch between SQLite (local) and Postgres (Railway)
 import { db } from './db-factory';
 import { FacService, createFacRouter } from './facService';
+import { createDockRequestRouter } from './dockRequests';
+import { isCarrierType } from '../shared/containerForecast';
 import { CameraCounterEvent, CameraEdgeStore, CameraEdgeStoreError } from './camera-edge-store';
 import { ArgusCompatError, ArgusCompatService } from './argus-compat-service';
 import { WindowCaptureError, WindowCaptureService } from './window-capture-service';
@@ -1112,6 +1114,10 @@ const requireRole = async (req: express.Request, res: express.Response, roles: S
   }
   return user;
 };
+
+app.use('/api/dock-requests', createDockRequestRouter(
+  db.getDockRequestService(), getAuthorizedUser, appointment => io.emit('appointment:created', appointment),
+));
 
 const buildKioskFallbackReply = (message: string, employeeName?: string): string => {
   const lower = message.toLowerCase();
@@ -3732,6 +3738,7 @@ app.post('/api/dispatch/container-forecasts', async (req, res) => {
     if (!user) return res.status(401).json({ error: 'Authentication required.' });
     const body = req.body || {};
     const optionalNumbers = ['weight', 'rateAmount', 'addonCharge'];
+    if (body.carrierType != null && !isCarrierType(body.carrierType)) return res.status(400).json({ error: 'Carrier type must be Slingshot or Outside.' });
     const normalized = { ...body };
     for (const field of optionalNumbers) {
       if (body[field] === '' || body[field] == null) normalized[field] = null;
@@ -3754,6 +3761,7 @@ app.put('/api/dispatch/container-forecasts/:id', async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Valid forecast ID is required.' });
     const body = { ...(req.body || {}) };
+    if (body.carrierType != null && !isCarrierType(body.carrierType)) return res.status(400).json({ error: 'Carrier type must be Slingshot or Outside.' });
     for (const field of ['weight', 'rateAmount', 'addonCharge']) {
       if (body[field] === '') body[field] = null;
       else if (body[field] != null && (!Number.isFinite(Number(body[field])) || Number(body[field]) < 0)) return res.status(400).json({ error: `${field} must be a non-negative number.` });

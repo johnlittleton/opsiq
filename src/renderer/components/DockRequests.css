@@ -1,0 +1,55 @@
+.dock-request-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, .7);
+}
+.dock-request-dialog {
+  width: min(560px, 100%);
+  max-height: 90vh;
+  overflow: auto;
+  background: #172335;
+  color: #f3f6fa;
+  border: 1px solid #53677d;
+  border-radius: 12px;
+  padding: 20px;
+  box-shadow: 0 12px 35px #0009;
+}
+.dock-request-dialog header, .dock-request-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dock-request-dialog h2 { margin: 0 0 12px; }
+.dock-request-dialog a { color: #93c5fd; }
+.dock-request-dialog label { display: block; margin: 10px 0; font-weight: 600; }
+.dock-request-dialog input, .dock-request-dialog select, .dock-request-dialog textarea {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid #8293a5;
+  background: #fff;
+  color: #172335;
+}
+.dock-request-dialog textarea { min-height: 75px; resize: vertical; }
+.dock-request-dialog button {
+  background: #2563eb;
+  color: white;
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.dock-request-dialog button:disabled { opacity: .5; cursor: default; }
+.dock-request-messages { max-height: 260px; overflow: auto; }
+.dock-request-message { background: #263b52; border-radius: 8px; padding: 9px; margin: 8px 0; overflow-wrap: anywhere; }
+.dock-request-message p { margin: 5px 0 0; white-space: pre-wrap; }
+.dock-request-error { color: #ffb4b4; }

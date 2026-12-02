@@ -5,6 +5,7 @@ import { DockTile, DockStatus } from '../../components/docks/DockTile';
 import { useAppStore } from '../store';
 import { API_BASE } from '../services/config';
 import { DockDoorWithCheckin } from '../../shared/types';
+import { isOfflineDockStatus } from '../../shared/dockStatus';
 import './CombinedLiveOperationsDashboard.css';
 
 interface DepartmentLaborRow {
@@ -1085,7 +1086,9 @@ const CombinedLiveOperationsDashboard: React.FC = () => {
 
               <div className="combined-live-dashboard__dock-modal-grid">
                 <div><span>Status</span><strong>{selectedDock.status}</strong></div>
-                <div><span>Timer</span><strong>{formatElapsedTimer(selectedDock.checkin?.statusStartTime || selectedDock.statusStartTime) || '--'}</strong></div>
+                {!isOfflineDockStatus(selectedDock.status) && !isOfflineDockStatus(selectedDock.checkin?.status) && (
+                  <div><span>Timer</span><strong>{formatElapsedTimer(selectedDock.checkin?.statusStartTime || selectedDock.statusStartTime) || '--'}</strong></div>
+                )}
                 <div><span>Company</span><strong>{selectedDock.checkin?.company || '--'}</strong></div>
                 <div><span>Type</span><strong>{selectedDock.checkin?.inboundOutbound || '--'}</strong></div>
                 <div><span>Pickup</span><strong>{selectedDock.checkin?.pickupNumber || '--'}</strong></div>

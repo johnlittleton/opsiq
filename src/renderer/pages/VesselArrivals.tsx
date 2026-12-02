@@ -82,7 +82,7 @@ export default function VesselArrivals() {
               <section className="container-forecast-vessel-summary" key={vessel}>
                 <div className="container-forecast-vessel-heading">
                   <div><span>VESSEL</span><h3>{vessel}</h3></div>
-                  <strong><small>CONTAINERS</small>{rows.reduce((total, row) => total + Number(row.containerCount || 0), 0)}</strong>
+                  <strong><small>QTY (CONTAINERS)</small>{rows.reduce((total, row) => total + Number(row.containerCount || 0), 0)}</strong>
                 </div>
                 <div className="container-forecast-vessel-locations">
                   {rows.map((row) => (

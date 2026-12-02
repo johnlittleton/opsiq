@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAppStore } from '../store';
 import { apiClient } from '../services/api';
 import { DockDoorWithCheckin, DoorStatus } from '../../shared/types';
+import { isOfflineDockStatus } from '../../shared/dockStatus';
 import { formatDistanceToNow } from 'date-fns';
 import { MessageBanner } from '../components/MessageBanner';
 
@@ -38,6 +39,7 @@ const DoorTile: React.FC<{
   onVerificationSaved: (checkinId: number) => void;
 }> = ({ door, hasVerificationForm, onVerificationSaved }) => {
   const [elapsed, setElapsed] = useState(0);
+  const showTiming = !isOfflineDockStatus(door.status) && !isOfflineDockStatus(door.checkin?.status);
   const [showActions, setShowActions] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [showOutboundVerificationModal, setShowOutboundVerificationModal] = useState(false);
@@ -57,6 +59,7 @@ const DoorTile: React.FC<{
   });
 
   useEffect(() => {
+    if (!showTiming) return;
     const calculateElapsed = () => {
       const start = new Date(door.statusStartTime);
       const now = new Date();
@@ -69,7 +72,7 @@ const DoorTile: React.FC<{
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [door.statusStartTime]);
+  }, [door.statusStartTime, showTiming]);
 
   const formatElapsed = (seconds: number): string => {
     const hours = Math.floor(seconds / 3600);
@@ -266,7 +269,7 @@ const DoorTile: React.FC<{
         </div>
       )}
 
-      <div className="door-timer">{formatElapsed(elapsed)}</div>
+      {showTiming && <div className="door-timer">{formatElapsed(elapsed)}</div>}
 
       {door.checkin ? (
         <div className="door-info">

@@ -1,5 +1,6 @@
 import React from 'react';
 import { DockCheckin } from '../../shared/types';
+import { isOfflineDockStatus } from '../../shared/dockStatus';
 import './DockTile.css';
 
 export type DockStatus = 'open' | 'waiting' | 'loading' | 'offload' | 'checked-in' | 'parked' | 'offline' | 'dropped';
@@ -41,6 +42,9 @@ export const DockTile: React.FC<DockTileProps> = ({
     dropped: 'DROPPED',
     offline: 'OFFLINE',
   };
+  const showTiming = !isOfflineDockStatus(status) && !isOfflineDockStatus(checkin?.status);
+  const showOverdue = showTiming && overdue;
+  const visibleTimer = showTiming ? timer : undefined;
 
   const handleEditClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -58,12 +62,12 @@ export const DockTile: React.FC<DockTileProps> = ({
 
   return (
     <div
-      className={`dock-tile ${compact ? 'compact' : ''} ${pulsing ? 'pulsing' : ''} ${overdue ? 'overdue' : ''}`}
+      className={`dock-tile ${compact ? 'compact' : ''} ${pulsing ? 'pulsing' : ''} ${showOverdue ? 'overdue' : ''}`}
       data-status={status}
       onClick={onClick}
     >
       <div className="dock-tile__label">D{doorNumber}</div>
-      {overdue && <div className="dock-tile__overdue-alert">OVER 60 MIN</div>}
+      {showOverdue && <div className="dock-tile__overdue-alert">OVER 60 MIN</div>}
       {checkin && onOpenForm && (
         <button
           className={`dock-tile__verify-btn ${hasFormOnFile ? 'has-form' : ''}`}
@@ -88,12 +92,12 @@ export const DockTile: React.FC<DockTileProps> = ({
               <div>FL: {checkin.forkliftDriver}</div>
               <div>CK: {checkin.checker}</div>
             </div>
-            {timer && <div className="dock-tile__timer">{timer}</div>}
+            {visibleTimer && <div className="dock-tile__timer">{visibleTimer}</div>}
           </>
         ) : (
           <>
             <div className="dock-tile__status">{statusLabels[status]}</div>
-            {timer && <div className="dock-tile__timer">{timer}</div>}
+            {visibleTimer && <div className="dock-tile__timer">{visibleTimer}</div>}
           </>
         )}
       </div>

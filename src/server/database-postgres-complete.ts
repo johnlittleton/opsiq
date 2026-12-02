@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import {
   DockDoor,
   DockCheckin,
@@ -19,6 +19,8 @@ import { FOOD_SAFETY_CYCLE_DAYS, FOOD_SAFETY_TIN_CAT_TARGET, normalizeTinCatCode
 import { normalizeEstimatedCompletionTime } from '../shared/estimatedCompletionTime';
 import { DEFAULT_KIOSK_EMPLOYEES, VALID_KIOSK_DEPARTMENTS } from './kiosk-employees';
 import { FacService, createPostgresFacStorage } from './facService';
+import { DockRequestService, postgresDockRequestStorage } from './dockRequests';
+import type { DockRequestAppointment } from '../shared/dockRequests';
 
 // Helper to get local time as ISO string (without UTC conversion)
 function getLocalISOString(date: Date = new Date()): string {
@@ -86,6 +88,11 @@ function normalizeAnalyticsDateRange(startDate?: string, endDate?: string): { st
 export class DatabaseService implements IDatabaseService {
   private pool: Pool;
   private facService?: FacService;
+  private dockRequestService?: DockRequestService;
+
+  getDockRequestService(): DockRequestService {
+    return this.dockRequestService ??= new DockRequestService(postgresDockRequestStorage(this.pool, (input, client) => this.createAppointment(input, client)));
+  }
 
   getFacService(): FacService {
     return this.facService ??= new FacService(createPostgresFacStorage(this.pool));
@@ -699,6 +706,7 @@ export class DatabaseService implements IDatabaseService {
           customer TEXT,
           commodity TEXT,
           carrier TEXT,
+          carrier_type TEXT,
           chassis TEXT,
           weight REAL,
           addon_charge REAL,
@@ -933,6 +941,7 @@ export class DatabaseService implements IDatabaseService {
         ALTER TABLE container_forecasts ADD COLUMN IF NOT EXISTS customer TEXT;
         ALTER TABLE container_forecasts ADD COLUMN IF NOT EXISTS commodity TEXT;
         ALTER TABLE container_forecasts ADD COLUMN IF NOT EXISTS carrier TEXT;
+        ALTER TABLE container_forecasts ADD COLUMN IF NOT EXISTS carrier_type TEXT;
         ALTER TABLE container_forecasts ADD COLUMN IF NOT EXISTS addon_charge REAL;
         ALTER TABLE container_forecasts ADD COLUMN IF NOT EXISTS empty_last_free_day TEXT;
         ALTER TABLE container_forecasts ADD COLUMN IF NOT EXISTS full_pickup_last_free_day TEXT;
@@ -1701,12 +1710,13 @@ export class DatabaseService implements IDatabaseService {
     if (!vessel || !containerNumber || !dropOffLocation) throw new Error('Vessel, full container number, and drop-off location are required.');
     const now = getLocalISOString();
     const result = await this.pool.query(`INSERT INTO container_forecasts (
-      steamship_line, vessel, container_number, customer, commodity, carrier, chassis, weight, addon_charge, overweight_permit,
+      steamship_line, vessel, container_number, customer, commodity, carrier, carrier_type, chassis, weight, addon_charge, overweight_permit,
       permit_number, nd_nt_number, ratecon_number, rate_amount, pickup_number, pickup_scac, driver_load, port_appointment_number,
       delivery_eta, drop_off_location, empty_return_date, empty_last_free_day, full_pickup_last_free_day, empty_return_driver,
       vessel_eta, release_status, dispatch_status, tir_document_file, delivery_order_file, notes, created_by, updated_by, created_at, updated_at
-    ) VALUES (${Array.from({ length: 34 }, (_, i) => `$${i + 1}`).join(', ')}) RETURNING *`, [
+    ) VALUES (${Array.from({ length: 35 }, (_, i) => `$${i + 1}`).join(', ')}) RETURNING *`, [
       data.steamshipLine || null, vessel, containerNumber, data.customer || null, data.commodity || null, data.carrier || null,
+      data.carrierType || null,
       data.chassis || null, data.weight ?? null, data.addonCharge ?? null, Boolean(data.overweightPermit),
       data.permitNumber || null, data.ndNtNumber || null, data.rateconNumber || null, data.rateAmount ?? null,
       data.pickupNumber || null, data.pickupScac || null, data.driverLoad || null, data.portAppointmentNumber || null,
@@ -1721,7 +1731,7 @@ export class DatabaseService implements IDatabaseService {
   async updateContainerForecast(id: number, data: any, actor: string): Promise<any> {
     const columns: Record<string, string> = {
       steamshipLine: 'steamship_line', vessel: 'vessel', containerNumber: 'container_number', customer: 'customer',
-      commodity: 'commodity', carrier: 'carrier', chassis: 'chassis', weight: 'weight', addonCharge: 'addon_charge',
+      commodity: 'commodity', carrier: 'carrier', carrierType: 'carrier_type', chassis: 'chassis', weight: 'weight', addonCharge: 'addon_charge',
       overweightPermit: 'overweight_permit', permitNumber: 'permit_number', ndNtNumber: 'nd_nt_number',
       rateconNumber: 'ratecon_number', rateAmount: 'rate_amount', pickupNumber: 'pickup_number', pickupScac: 'pickup_scac',
       driverLoad: 'driver_load', portAppointmentNumber: 'port_appointment_number', deliveryEta: 'delivery_eta',
@@ -2058,9 +2068,9 @@ export class DatabaseService implements IDatabaseService {
     commodity?: string;
     notes?: string;
     status?: string;
-  }) {
+  }, connection: Pool | PoolClient = this.pool): Promise<DockRequestAppointment> {
     const now = getLocalISOString();
-    const result = await this.pool.query(`
+    const result = await connection.query(`
       INSERT INTO appointments (
         appointment_date, appointment_time, company, contact_name, contact_phone,
         pickup_number, pickup_number_2, pickup_number_3, customer, carrier, type, door_id, pallets, commodity, notes, confirmation_number, status, created_at, updated_at
@@ -2090,7 +2100,7 @@ export class DatabaseService implements IDatabaseService {
 
     const appointment = result.rows[0];
     const confirmationNumber = `APPT-${data.appointmentDate.replace(/-/g, '')}-${String(appointment.id).padStart(6, '0')}`;
-    const updated = await this.pool.query(
+    const updated = await connection.query(
       'UPDATE appointments SET confirmation_number = $1 WHERE id = $2 RETURNING *',
       [confirmationNumber, appointment.id]
     );

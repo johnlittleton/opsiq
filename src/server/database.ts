@@ -21,6 +21,8 @@ import { normalizeEstimatedCompletionTime } from '../shared/estimatedCompletionT
 import { DEFAULT_KIOSK_EMPLOYEES, VALID_KIOSK_DEPARTMENTS } from './kiosk-employees';
 import { FOOD_SAFETY_CYCLE_DAYS, FOOD_SAFETY_TIN_CAT_TARGET, normalizeTinCatCode } from '../shared/foodSafetyTinCats';
 import { FacService, createSqliteFacStorage } from './facService';
+import { DockRequestService, sqliteDockRequestStorage } from './dockRequests';
+import type { DockRequestAppointment } from '../shared/dockRequests';
 
 // Helper to get local time as ISO string (without UTC conversion)
 function getLocalISOString(date: Date = new Date()): string {
@@ -88,6 +90,11 @@ function normalizeAnalyticsDateRange(startDate?: string, endDate?: string): { st
 export class DatabaseService implements IDatabaseService {
   private db: Database.Database;
   private facService?: FacService;
+  private dockRequestService?: DockRequestService;
+
+  getDockRequestService(): DockRequestService {
+    return this.dockRequestService ??= new DockRequestService(sqliteDockRequestStorage(this.db, input => this.createAppointment(input)));
+  }
 
   getFacService(): FacService {
     return this.facService ??= new FacService(createSqliteFacStorage(this.db));
@@ -695,6 +702,7 @@ export class DatabaseService implements IDatabaseService {
         customer TEXT,
         commodity TEXT,
         carrier TEXT,
+        carrierType TEXT,
         chassis TEXT,
         weight REAL,
         addonCharge REAL,
@@ -910,7 +918,7 @@ export class DatabaseService implements IDatabaseService {
 
     const forecastColumns = (this.db.pragma('table_info(container_forecasts)') as any[]).map((column) => column.name);
     const forecastMigrations: Record<string, string> = {
-      steamshipLine: 'TEXT', customer: 'TEXT', commodity: 'TEXT', carrier: 'TEXT', addonCharge: 'REAL',
+      steamshipLine: 'TEXT', customer: 'TEXT', commodity: 'TEXT', carrier: 'TEXT', carrierType: 'TEXT', addonCharge: 'REAL',
       emptyLastFreeDay: 'TEXT', fullPickupLastFreeDay: 'TEXT', dispatchStatus: "TEXT NOT NULL DEFAULT 'Pending'",
       tirDocumentFile: 'TEXT', deliveryOrderFile: 'TEXT',
     };
@@ -1762,12 +1770,13 @@ export class DatabaseService implements IDatabaseService {
     if (!vessel || !containerNumber || !dropOffLocation) throw new Error('Vessel, full container number, and drop-off location are required.');
     const now = getLocalISOString();
     const result = this.db.prepare(`INSERT INTO container_forecasts (
-      steamshipLine, vessel, containerNumber, customer, commodity, carrier, chassis, weight, addonCharge, overweightPermit,
+      steamshipLine, vessel, containerNumber, customer, commodity, carrier, carrierType, chassis, weight, addonCharge, overweightPermit,
       permitNumber, ndNtNumber, rateconNumber, rateAmount, pickupNumber, pickupScac, driverLoad, portAppointmentNumber,
       deliveryEta, dropOffLocation, emptyReturnDate, emptyLastFreeDay, fullPickupLastFreeDay, emptyReturnDriver, vesselEta,
       releaseStatus, dispatchStatus, tirDocumentFile, deliveryOrderFile, notes, createdBy, updatedBy, createdAt, updatedAt
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       data.steamshipLine || null, vessel, containerNumber, data.customer || null, data.commodity || null, data.carrier || null,
+      data.carrierType || null,
       data.chassis || null, data.weight ?? null, data.addonCharge ?? null, data.overweightPermit ? 1 : 0,
       data.permitNumber || null, data.ndNtNumber || null, data.rateconNumber || null, data.rateAmount ?? null,
       data.pickupNumber || null, data.pickupScac || null, data.driverLoad || null, data.portAppointmentNumber || null,
@@ -1782,7 +1791,7 @@ export class DatabaseService implements IDatabaseService {
   async updateContainerForecast(id: number, data: any, actor: string): Promise<any> {
     const columns: Record<string, string> = {
       steamshipLine: 'steamshipLine', vessel: 'vessel', containerNumber: 'containerNumber', customer: 'customer',
-      commodity: 'commodity', carrier: 'carrier', chassis: 'chassis', weight: 'weight', addonCharge: 'addonCharge',
+      commodity: 'commodity', carrier: 'carrier', carrierType: 'carrierType', chassis: 'chassis', weight: 'weight', addonCharge: 'addonCharge',
       overweightPermit: 'overweightPermit', permitNumber: 'permitNumber', ndNtNumber: 'ndNtNumber',
       rateconNumber: 'rateconNumber', rateAmount: 'rateAmount', pickupNumber: 'pickupNumber', pickupScac: 'pickupScac',
       driverLoad: 'driverLoad', portAppointmentNumber: 'portAppointmentNumber', deliveryEta: 'deliveryEta',
@@ -1981,7 +1990,7 @@ export class DatabaseService implements IDatabaseService {
     const confirmationNumber = `APPT-${data.appointmentDate.replace(/-/g, '')}-${String(result.lastInsertRowid).padStart(6, '0')}`;
     this.db.prepare('UPDATE appointments SET confirmationNumber = ? WHERE id = ?').run(confirmationNumber, result.lastInsertRowid);
 
-    return this.db.prepare('SELECT * FROM appointments WHERE id = ?').get(result.lastInsertRowid);
+    return this.db.prepare('SELECT * FROM appointments WHERE id = ?').get(result.lastInsertRowid) as DockRequestAppointment;
   }
 
   getAppointments(filters?: {

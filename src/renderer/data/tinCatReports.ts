@@ -7,6 +7,11 @@ export interface TinCatScanRecord {
   edits?: { originalAssetCode: string; newAssetCode: string; reason: string; editedBy: string; editedAt: string }[];
 }
 
+export function sortTinCatScans(scans: readonly TinCatScanRecord[]): TinCatScanRecord[] {
+  return [...scans].sort((first, second) =>
+    first.assetCode.localeCompare(second.assetCode, undefined, { numeric: true, sensitivity: 'base' }));
+}
+
 export const matchesTinCatSearch = (scan: TinCatScanRecord, search: string) =>
   [scan.assetCode, scan.scannedBy, String(scan.cycleId), ...(scan.edits || []).flatMap((edit) => [edit.originalAssetCode, edit.newAssetCode, edit.reason, edit.editedBy])]
     .some((value) => value.toLowerCase().includes(search.trim().toLowerCase()));

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE } from '../services/config';
 import { buildContainerForecastHistoryPrintHtml, buildContainerForecastPrintHtml } from '../data/containerForecastPrint';
+import { carrierTypeLabel, isCarrierType, parseContainerNumbers, type CarrierType } from '../../shared/containerForecast';
 import './ContainerForecast.css';
 
 type ReleaseStatus = 'Pending' | 'Released' | 'On Hold' | 'Not Required';
@@ -15,6 +16,7 @@ export interface ContainerForecastRecord {
   customer?: string | null;
   commodity?: string | null;
   carrier?: string | null;
+  carrierType?: CarrierType | null;
   chassis?: string | null;
   weight?: number | null;
   addonCharge?: number | null;
@@ -53,16 +55,20 @@ interface ForecastOptions {
   locations: string[];
 }
 
-type ForecastForm = Omit<ContainerForecastRecord, 'id' | 'createdBy' | 'updatedBy' | 'overweightPermit'> & {
+type ForecastForm = Omit<ContainerForecastRecord, 'id' | 'createdBy' | 'updatedBy' | 'overweightPermit' | 'carrierType' | 'weight' | 'rateAmount' | 'addonCharge'> & {
   overweightPermit: boolean;
+  carrierType: CarrierType | '';
+  weight: string;
+  rateAmount: string;
+  addonCharge: string;
 };
 
 const emptyForm: ForecastForm = {
-  steamshipLine: '', vessel: '', containerNumber: '', customer: '', commodity: '', carrier: '', chassis: '', weight: '', addonCharge: '', overweightPermit: false, permitNumber: '',
+  steamshipLine: '', vessel: '', containerNumber: '', customer: '', commodity: '', carrier: '', carrierType: '', chassis: '', weight: '', addonCharge: '', overweightPermit: false, permitNumber: '',
   ndNtNumber: '', rateconNumber: '', rateAmount: '', pickupNumber: '', pickupScac: '', driverLoad: '',
   portAppointmentNumber: '', deliveryEta: '', dropOffLocation: '', emptyReturnDate: '', emptyLastFreeDay: '',
   fullPickupLastFreeDay: '', emptyReturnDriver: '', vesselEta: '', releaseStatus: 'Pending', dispatchStatus: 'Pending', notes: '',
-} as ForecastForm;
+};
 
 const text = (value: unknown) => String(value ?? '');
 const displayDate = (value?: string | null) => {
@@ -90,6 +96,7 @@ export default function ContainerForecast({ historyMode = false }: { historyMode
   const [appliedHistoryEnd, setAppliedHistoryEnd] = useState('');
   const [form, setForm] = useState<ForecastForm>(emptyForm);
   const [containerNumbers, setContainerNumbers] = useState('');
+  const parsedContainerNumbers = useMemo(() => parseContainerNumbers(containerNumbers), [containerNumbers]);
   const [tirFile, setTirFile] = useState<File | null>(null);
   const [deliveryOrderFile, setDeliveryOrderFile] = useState<File | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -153,7 +160,8 @@ export default function ContainerForecast({ historyMode = false }: { historyMode
     setEditingId(record.id);
     setForm({
       steamshipLine: text(record.steamshipLine), vessel: record.vessel, containerNumber: record.containerNumber,
-      customer: text(record.customer), commodity: text(record.commodity), carrier: text(record.carrier), chassis: text(record.chassis),
+      customer: text(record.customer), commodity: text(record.commodity), carrier: text(record.carrier),
+      carrierType: record.carrierType || '', chassis: text(record.chassis),
       weight: record.weight == null ? '' : String(record.weight), addonCharge: record.addonCharge == null ? '' : String(record.addonCharge),
       overweightPermit: isChecked(record.overweightPermit),
       permitNumber: text(record.permitNumber), ndNtNumber: text(record.ndNtNumber), rateconNumber: text(record.rateconNumber),
@@ -177,6 +185,7 @@ export default function ContainerForecast({ historyMode = false }: { historyMode
     setError('');
     const savedIds: number[] = [];
     try {
+      if (!isCarrierType(form.carrierType)) throw new Error('Select Slingshot or Outside for the carrier type.');
       const payload = {
         ...form,
         weight: form.weight === '' ? null : Number(form.weight),
@@ -184,7 +193,7 @@ export default function ContainerForecast({ historyMode = false }: { historyMode
         addonCharge: form.addonCharge === '' ? null : Number(form.addonCharge),
         createdBy: executiveName,
       };
-      const numbers = Array.from(new Set(containerNumbers.split(/[\s,;]+/).map((value) => value.trim().toUpperCase()).filter(Boolean)));
+      const numbers = parsedContainerNumbers;
       if (!numbers.length) throw new Error('Enter at least one full container number.');
       if (editingId && numbers.length !== 1) throw new Error('Edit one container at a time.');
       for (const containerNumber of numbers) {
@@ -194,9 +203,8 @@ export default function ContainerForecast({ historyMode = false }: { historyMode
         );
         const result = await response.json().catch(() => null);
         if (!response.ok) throw new Error(result?.error || 'Unable to save forecast record.');
-        savedIds.push(Number(result.id));
-      }
-      for (const id of savedIds) {
+        const id = Number(result.id);
+        savedIds.push(id);
         if (tirFile) await uploadDocument(id, 'tir', tirFile);
         if (deliveryOrderFile) await uploadDocument(id, 'delivery-order', deliveryOrderFile);
       }
@@ -338,7 +346,7 @@ export default function ContainerForecast({ historyMode = false }: { historyMode
 
       <div className={`container-forecast-workspace${historyMode ? ' is-history' : ''}`}>
       <section className={`container-forecast-records${historyMode ? ' is-history' : ''}`}>
-        <div className="container-forecast-section-heading"><div><p>{historyMode ? 'PAST VESSEL / DELIVERY ETAS' : 'CONTAINER DISPATCH'}</p><h2>{historyMode ? 'Historical container records' : 'Forecast records'}</h2></div>{historyMode ? <div className="container-forecast-history-actions"><span>{displayedRecords.length} records</span><button type="button" disabled={loading || !displayedRecords.length} onClick={() => void handlePrintHistory()}>Print History</button></div> : <span>{displayedRecords.length} records</span>}</div>
+        <div className="container-forecast-section-heading"><div><p>{historyMode ? 'PAST VESSEL / DELIVERY ETAS' : 'CONTAINER DISPATCH'}</p><h2>{historyMode ? 'Historical container records' : 'Forecast records'}</h2></div>{historyMode ? <div className="container-forecast-history-actions"><span>Qty: {displayedRecords.length} containers</span><button type="button" disabled={loading || !displayedRecords.length} onClick={() => void handlePrintHistory()}>Print History</button></div> : <span>Qty: {displayedRecords.length} containers</span>}</div>
         {historyMode && <div className="container-forecast-date-filters container-forecast-history-filters">
           <label>From<input type="date" value={historyStart} max={historyEnd || undefined} onChange={(event) => setHistoryStart(event.target.value)} /></label>
           <label>Through<input type="date" value={historyEnd} min={historyStart || undefined} onChange={(event) => setHistoryEnd(event.target.value)} /></label>
@@ -356,6 +364,7 @@ export default function ContainerForecast({ historyMode = false }: { historyMode
             {displayedRecords.map((record) => <article className="container-forecast-record-card" key={record.id}>
               <header className="container-forecast-record-card-heading"><div className="container-forecast-record-card-title"><span>CONTAINER</span><h3>{record.containerNumber}</h3><p>{record.vessel}{record.steamshipLine ? ` · ${record.steamshipLine}` : ''}</p></div><div className="container-forecast-record-card-statuses"><span className={`container-forecast-release is-${record.releaseStatus.toLowerCase().replace(/\s+/g, '-')}`}>{record.releaseStatus}</span><span className={`container-forecast-dispatch is-${String(record.dispatchStatus || 'Pending').toLowerCase()}`}>{record.dispatchStatus || 'Pending'}</span></div></header>
               <div className="container-forecast-record-details">
+                <p>Qty: 1 container · Carrier type: {carrierTypeLabel(record.carrierType)}</p>
                 <section><h4>Load & destination</h4><dl className="container-forecast-detail-grid"><div><dt>Customer</dt><dd>{record.customer || '—'}</dd></div><div><dt>Commodity</dt><dd>{record.commodity || '—'}</dd></div><div><dt>Drop-off</dt><dd>{record.dropOffLocation || '—'}</dd></div><div><dt>Chassis</dt><dd>{record.chassis || '—'}</dd></div><div><dt>Weight</dt><dd>{record.weight == null ? '—' : `${record.weight} lb`}</dd></div><div><dt>Overweight permit</dt><dd>{isChecked(record.overweightPermit) ? `Yes · ${record.permitNumber || 'No permit number'}` : 'No'}</dd></div><div><dt>ND/NT number</dt><dd>{record.ndNtNumber || '—'}</dd></div></dl></section>
                 <section><h4>Dispatch & timing</h4><dl className="container-forecast-detail-grid"><div><dt>Carrier</dt><dd>{record.carrier || '—'}</dd></div><div><dt>Driver / load</dt><dd>{record.driverLoad || '—'}</dd></div><div><dt>Pickup number / SCAC</dt><dd>{record.pickupNumber || '—'}<small>{record.pickupScac || 'SCAC not set'}</small></dd></div><div><dt>Port appointment</dt><dd>{record.portAppointmentNumber || '—'}</dd></div><div><dt>Vessel ETA</dt><dd>{displayDate(record.vesselEta)}</dd></div><div><dt>Delivery ETA</dt><dd>{displayDate(record.deliveryEta)}</dd></div><div><dt>Full pickup LFD</dt><dd>{displayDate(record.fullPickupLastFreeDay)}</dd></div><div><dt>Empty return LFD</dt><dd>{displayDate(record.emptyLastFreeDay || record.emptyReturnDate)}<small>{record.emptyReturnDriver || 'No return driver assigned'}</small></dd></div></dl></section>
                 <section><h4>Rates & documents</h4><dl className="container-forecast-detail-grid"><div><dt>Ratecon number</dt><dd>{record.rateconNumber || '—'}</dd></div><div><dt>Rate</dt><dd>{record.rateAmount == null ? '—' : `$${Number(record.rateAmount).toFixed(2)}`}</dd></div><div><dt>Add-on charge</dt><dd>{record.addonCharge == null ? '—' : `$${Number(record.addonCharge).toFixed(2)}`}</dd></div></dl></section>
@@ -366,12 +375,12 @@ export default function ContainerForecast({ historyMode = false }: { historyMode
         ) : (
           <div className="container-forecast-sheet-wrap">
             <table className="container-forecast-sheet">
-              <thead><tr><th>Vessel ETA</th><th>Container</th><th>Vessel / SSL</th><th>Customer / Commodity</th><th>Drop-off</th><th>Carrier / Driver</th><th>Chassis / Weight</th><th>OW / Permit #</th><th>ND/NT #</th><th>Ratecon / Rate / Add-on</th><th>Pickup / SCAC</th><th>Port Appt</th><th>Delivery ETA</th><th>Full Pickup LFD</th><th>Empty Return LFD</th><th>Release</th><th>Dispatch</th><th>Documents / Actions</th></tr></thead>
+              <thead><tr><th>Vessel ETA</th><th>Container</th><th>Qty</th><th>Vessel / SSL</th><th>Customer / Commodity</th><th>Drop-off</th><th>Carrier Type / Name / Driver</th><th>Chassis / Weight</th><th>OW / Permit #</th><th>ND/NT #</th><th>Ratecon / Rate / Add-on</th><th>Pickup / SCAC</th><th>Port Appt</th><th>Delivery ETA</th><th>Full Pickup LFD</th><th>Empty Return LFD</th><th>Release</th><th>Dispatch</th><th>Documents / Actions</th></tr></thead>
               <tbody>{displayedRecords.map((record) => <tr key={record.id}>
-                <td>{displayDate(record.vesselEta)}</td><td className="container-forecast-sheet-container">{record.containerNumber}</td>
+                <td>{displayDate(record.vesselEta)}</td><td className="container-forecast-sheet-container">{record.containerNumber}</td><td>1</td>
                 <td>{record.vessel}<small>{record.steamshipLine || 'SSL not set'}</small></td>
                 <td>{record.customer || '—'}<small>{record.commodity || '—'}</small></td><td>{record.dropOffLocation || '—'}</td>
-                <td>{record.carrier || '—'}<small>{record.driverLoad || 'Driver not assigned'}</small></td>
+                <td>{carrierTypeLabel(record.carrierType)}<small>{record.carrier || 'Carrier name not set'}</small><small>{record.driverLoad || 'Driver not assigned'}</small></td>
                 <td>{record.chassis || '—'}<small>{record.weight == null ? '—' : `${record.weight} lb`}</small></td>
                 <td>{isChecked(record.overweightPermit) ? 'Yes' : 'No'}<small>{record.permitNumber || '—'}</small></td><td>{record.ndNtNumber || '—'}</td>
                 <td>{record.rateconNumber || '—'}<small>{record.rateAmount == null ? 'Rate —' : `Rate $${Number(record.rateAmount).toFixed(2)}`} · {record.addonCharge == null ? 'Add-on —' : `Add-on $${Number(record.addonCharge).toFixed(2)}`}</small></td>
@@ -396,18 +405,26 @@ export default function ContainerForecast({ historyMode = false }: { historyMode
               <label>SSL / Steamship Line<input list="container-forecast-ssls" value={text(form.steamshipLine)} onChange={(event) => updateForm('steamshipLine', event.target.value)} /><datalist id="container-forecast-ssls">{options.steamshipLines.map((value) => <option key={value} value={value} />)}</datalist></label>
               <label>Vessel *<input required list="container-forecast-vessels" value={form.vessel} onChange={(event) => updateForm('vessel', event.target.value)} placeholder="Vessel name" /><datalist id="container-forecast-vessels">{options.vessels.map((value) => <option key={value} value={value} />)}</datalist></label>
               <label className="container-forecast-form-wide">Full Container # *{editingId ? <input required value={containerNumbers} onChange={(event) => setContainerNumbers(event.target.value.toUpperCase())} placeholder="e.g. MNBU3845659" /> : <textarea required rows={2} value={containerNumbers} onChange={(event) => setContainerNumbers(event.target.value.toUpperCase())} placeholder="Enter one or more numbers, separated by commas or new lines" />}</label>
+              <label>Qty (containers)<input type="number" value={parsedContainerNumbers.length} readOnly /><small>Calculated from unique container numbers. Each container is saved as one record.</small></label>
               <label>Vessel ETA<input type="date" value={text(form.vesselEta)} onChange={(event) => updateForm('vesselEta', event.target.value)} /></label>
               <label>Customer<input list="container-forecast-customers" value={text(form.customer)} onChange={(event) => updateForm('customer', event.target.value)} /><datalist id="container-forecast-customers">{options.customers.map((value) => <option key={value} value={value} />)}</datalist></label>
               <label>Commodity<input list="container-forecast-commodities" value={text(form.commodity)} onChange={(event) => updateForm('commodity', event.target.value)} /><datalist id="container-forecast-commodities">{options.commodities.map((value) => <option key={value} value={value} />)}</datalist></label>
-              <label>Carrier<input list="container-forecast-carriers" value={text(form.carrier)} onChange={(event) => updateForm('carrier', event.target.value)} /><datalist id="container-forecast-carriers">{options.carriers.map((value) => <option key={value} value={value} />)}</datalist></label>
+              <label>Carrier type *<select required value={form.carrierType} onChange={(event) => {
+                const value = event.target.value;
+                if (isCarrierType(value)) setForm(current => ({
+                  ...current, carrierType: value,
+                  carrier: value === 'Slingshot' && !current.carrier ? 'Slingshot' : current.carrier,
+                }));
+              }}><option value="" disabled>Select carrier type</option><option value="Slingshot">Slingshot</option><option value="Outside">Outside</option></select></label>
+              <label>Carrier name<input list="container-forecast-carriers" value={text(form.carrier)} onChange={(event) => updateForm('carrier', event.target.value)} /><datalist id="container-forecast-carriers">{options.carriers.map((value) => <option key={value} value={value} />)}</datalist></label>
               <label>Chassis<input value={text(form.chassis)} onChange={(event) => updateForm('chassis', event.target.value)} /></label>
-              <label>Weight<input type="number" min="0" step="0.01" value={text(form.weight)} onChange={(event) => updateForm('weight', event.target.value as any)} /></label>
-              <label>Add-on Charge $<input type="number" min="0" step="0.01" value={text(form.addonCharge)} onChange={(event) => updateForm('addonCharge', event.target.value as any)} /></label>
+              <label>Weight<input type="number" min="0" step="0.01" value={form.weight} onChange={(event) => updateForm('weight', event.target.value)} /></label>
+              <label>Add-on Charge $<input type="number" min="0" step="0.01" value={form.addonCharge} onChange={(event) => updateForm('addonCharge', event.target.value)} /></label>
               <label className="container-forecast-checkbox"><input type="checkbox" checked={form.overweightPermit} onChange={(event) => updateForm('overweightPermit', event.target.checked)} /> Overweight permit required (52,000 lb or more)</label>
               <label>Permit #<input value={text(form.permitNumber)} onChange={(event) => updateForm('permitNumber', event.target.value)} /></label>
               <label>ND/NT #<input value={text(form.ndNtNumber)} onChange={(event) => updateForm('ndNtNumber', event.target.value)} /></label>
               <label>Ratecon #<input value={text(form.rateconNumber)} onChange={(event) => updateForm('rateconNumber', event.target.value)} /></label>
-              <label>Rate $<input type="number" min="0" step="0.01" value={text(form.rateAmount)} onChange={(event) => updateForm('rateAmount', event.target.value as any)} /></label>
+              <label>Rate $<input type="number" min="0" step="0.01" value={form.rateAmount} onChange={(event) => updateForm('rateAmount', event.target.value)} /></label>
               <label>P/U #<input value={text(form.pickupNumber)} onChange={(event) => updateForm('pickupNumber', event.target.value)} /></label>
               <label>SCAC (Holt)<input value={text(form.pickupScac)} onChange={(event) => updateForm('pickupScac', event.target.value.toUpperCase())} /></label>
               <label>Driver / Load<input value={text(form.driverLoad)} onChange={(event) => updateForm('driverLoad', event.target.value)} /></label>

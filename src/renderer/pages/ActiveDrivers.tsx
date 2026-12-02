@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '../services/api';
 import { DockCheckin } from '../../shared/types';
+import { isOfflineDockStatus } from '../../shared/dockStatus';
 import { format } from 'date-fns';
 
 const ActiveDrivers: React.FC = () => {
@@ -285,7 +286,7 @@ const ActiveDrivers: React.FC = () => {
                         ? format(new Date(checkin.createdAt), 'MMM dd, HH:mm')
                         : '—'}
                     </td>
-                    <td style={{ padding: '12px', color: 'var(--text)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{getElapsedTime(checkin.statusStartTime)}</td>
+                    <td style={{ padding: '12px', color: 'var(--text)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{isOfflineDockStatus(checkin.status) ? '—' : getElapsedTime(checkin.statusStartTime)}</td>
                     <td style={{ padding: '12px', textAlign: 'center' }}>
                       <button
                         onClick={() => handleCheckout(checkin)}

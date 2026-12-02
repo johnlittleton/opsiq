@@ -183,7 +183,12 @@
 
 .dispatch-dashboard__schedule-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; color: var(--dispatch-muted); font-size: 0.77rem; }
 .dispatch-dashboard__schedule-controls label { display: grid; gap: 5px; }
-.dispatch-dashboard__schedule-controls input { min-height: 36px; box-sizing: border-box; border: 1px solid #505050; border-radius: 4px; padding: 5px 8px; background: #171717; color: var(--dispatch-ink); font: inherit; color-scheme: dark; }
+.dispatch-dashboard__schedule-controls input,
+.dispatch-dashboard__schedule-controls select { min-height: 36px; box-sizing: border-box; border: 1px solid #505050; border-radius: 4px; padding: 5px 8px; background: #171717; color: var(--dispatch-ink); font: inherit; color-scheme: dark; }
+.dispatch-dashboard__daily-breakout { margin: 12px 0; color: var(--dispatch-muted); font-size: .78rem; }
+.dispatch-dashboard__daily-breakout > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.dispatch-dashboard__daily-breakout button { border: 1px solid #505050; border-radius: 4px; padding: 8px 12px; background: #242424; color: var(--dispatch-ink); cursor: pointer; }
+.dispatch-dashboard__daily-breakout button[aria-pressed="true"] { border-color: var(--dispatch-accent); background: #351719; }
 .dispatch-dashboard__daily-schedule { order: 1; margin-top: 12px; margin-bottom: 0; }
 .dispatch-dashboard__daily-table-wrap { height: min(78vh, 760px); min-height: 500px; overflow: auto; scrollbar-gutter: stable; border: 1px solid var(--dispatch-border); border-radius: 4px; }
 .dispatch-dashboard__daily-table { width: 100%; min-width: 1120px; border-collapse: collapse; text-align: left; font-size: 0.73rem; }

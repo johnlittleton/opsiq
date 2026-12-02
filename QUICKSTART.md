@@ -45,6 +45,28 @@ On first launch, the application will automatically:
 
 ### Basic Operations
 
+#### Schedule a Dispatch Dock-Door Request
+1. In Dispatch Heads-Up, select **Request Dock Door**, select **Inbound** or **Outbound**, choose the door and delivery time, and enter the container and message.
+2. Shipping & Receiving opens the floating request cloud on that door in Dock Dashboard. Both teams can reply in the conversation.
+3. Select **Approve request**, enter the company and contact details, then **Approve & create appointment**.
+4. Approval creates one appointment of the selected type in the existing scheduler and shows its confirmation number in the conversation. Older requests created before the type selector default to Inbound.
+5. When the driver arrives, shipping clerks use the existing **Driver Check-In** screen. Approval does not check the driver in or change the door status.
+
+Other appointment creation and check-in workflows are unchanged.
+
+Dock Dashboard does not display the Dock Alerts overlay. Offline/blocked entries hide live elapsed timers and overdue tile badges; timers for active entries and historical records are unchanged.
+
+#### Tin Cat Scans
+Scanned Tin Cats automatically display in numerical barcode order (1, 2, 3, 10, 20), regardless of scanning order. History and printed reports use the same order. Original barcode numbers, scan times, and correction history are retained.
+
+#### Container Forecast and Daily Dispatch Worksheet
+- **Qty** counts actual unique container numbers, not pallets or cases. Add multiple numbers under one vessel using commas, semicolons, spaces, or new lines; Qty updates automatically and each container is saved separately.
+- Choose **Slingshot** or **Outside** as the carrier type. The carrier name is retained separately. Existing records show **Unclassified** until edited rather than guessing their carrier type.
+- In **Dispatch Heads-Up**, select **Daily Worksheet** in the top navigation to open the separate **Daily Dispatch Worksheet** page. Choose a schedule date and drop-off location there. The daily delivery total counts that day's deliveries, including completed records.
+- **Loads due** uses Full Load Pickup LFD; **Empties due** uses Empty Return LFD, falling back to Empty Return Date. **Overdue** means before the selected date. Records marked **Done** are excluded from due and overdue lists.
+- Click a due/overdue count or select a **Worksheet view** to see those containers. Choose **Sort by** and **Sort direction**; **Print Schedule** preserves that view and row order and includes the due/overdue totals.
+- Use **Dispatched** when sent and **Done** when complete; completed records remain accessible through **History**. Delivery Order and TIR uploads remain attached to their individual container records.
+
 #### Check In a Driver
 1. Click "Driver Check-In" in the sidebar
 2. Fill in all required fields:

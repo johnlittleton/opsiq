@@ -30,12 +30,22 @@ assert.ok(!historyHtml.includes('VESSEL <ONE>'));
 console.log('PASS: history print report includes all selected containers and safely escapes user input');
 
 const dailyHtml = buildDispatchDailySchedulePrintHtml([
-  { containerNumber: 'CONT1', vessel: 'Vessel A', deliveryEta: 'Nov 19, 8:00 AM', dropOffLocation: 'Vineland', releaseStatus: 'Released' },
+  { containerNumber: 'CONT1', vessel: 'Vessel A', deliveryEta: 'Nov 19, 8:00 AM', dropOffLocation: 'Vineland', releaseStatus: 'Released', carrierType: 'Outside' },
   { containerNumber: 'CONT2', vessel: 'Vessel B', deliveryEta: 'Nov 19, 9:00 AM', dropOffLocation: 'Produce Depot', releaseStatus: 'On Hold', dispatchStatus: 'Dispatched' },
-], 'November 19, 2026');
+], 'November 19, 2026', {
+  viewLabel: 'Loads due', sortLabel: 'Customer <descending>', deliveryCount: 2,
+  loadsDue: 2, emptiesDue: 1, loadsOverdue: 3, emptiesOverdue: 4,
+});
 assert.ok(dailyHtml.includes('2 containers'));
 assert.ok(dailyHtml.includes('CONT1'));
 assert.ok(dailyHtml.includes('CONT2'));
 assert.ok(dailyHtml.includes('Produce Depot'));
 assert.ok(dailyHtml.includes('Dispatched'));
+assert.ok(dailyHtml.includes('<th>Qty</th>'));
+assert.ok(dailyHtml.includes('Outside'));
+assert.ok(dailyHtml.includes('Overdue loads: 3'));
+assert.ok(dailyHtml.includes('Overdue empties: 4'));
+assert.ok(dailyHtml.includes('Customer &lt;descending&gt;'));
+assert.ok(dailyHtml.indexOf('CONT1') < dailyHtml.indexOf('CONT2'), 'printing must preserve selected worksheet order');
+assert.ok(html.includes('Qty (containers)'));
 console.log('PASS: daily schedule print report contains all selected containers');

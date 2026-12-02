@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE } from '../services/config';
 import type { ContainerForecastRecord } from './ContainerForecast';
+import { carrierTypeLabel } from '../../shared/containerForecast';
 import './EmptyContainerReturnReport.css';
 
 const sessionHeaders = (token: string | null) => ({
@@ -59,8 +60,8 @@ export default function EmptyContainerReturnReport() {
 
   const exportCsv = () => {
     const rows = [
-      ['Container', 'Vessel', 'SSL', 'Customer', 'Location', 'Empty Return LFD', 'Return Date', 'Carrier', 'Driver', 'Dispatch Status'],
-      ...reportRows.map((record) => [record.containerNumber, record.vessel, record.steamshipLine, record.customer, record.dropOffLocation, record.emptyLastFreeDay || record.emptyReturnDate, record.emptyReturnDate, record.carrier, record.emptyReturnDriver, record.dispatchStatus || 'Pending']),
+      ['Container', 'Qty', 'Vessel', 'SSL', 'Customer', 'Location', 'Empty Return LFD', 'Return Date', 'Carrier Type', 'Carrier', 'Driver', 'Dispatch Status'],
+      ...reportRows.map((record) => [record.containerNumber, 1, record.vessel, record.steamshipLine, record.customer, record.dropOffLocation, record.emptyLastFreeDay || record.emptyReturnDate, record.emptyReturnDate, carrierTypeLabel(record.carrierType), record.carrier, record.emptyReturnDriver, record.dispatchStatus || 'Pending']),
     ];
     const csv = rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -95,7 +96,7 @@ export default function EmptyContainerReturnReport() {
             <tbody>{reportRows.map((record) => <tr key={record.id}>
               <td className="empty-return-report__container">{record.containerNumber}</td><td>{record.vessel}<small>{record.steamshipLine || '—'}</small></td>
               <td>{record.customer || '—'}</td><td>{record.dropOffLocation}</td><td>{dateLabel(record.emptyLastFreeDay || record.emptyReturnDate)}</td>
-              <td>{dateLabel(record.emptyReturnDate)}</td><td>{record.carrier || '—'}<small>{record.emptyReturnDriver || 'Driver not assigned'}</small></td><td>{record.dispatchStatus || 'Pending'}</td>
+              <td>{dateLabel(record.emptyReturnDate)}</td><td>{carrierTypeLabel(record.carrierType)}<small>{record.carrier || '—'}</small><small>{record.emptyReturnDriver || 'Driver not assigned'}</small></td><td>{record.dispatchStatus || 'Pending'}</td>
             </tr>)}</tbody>
           </table></div>
         ) : <p className="empty-return-report__empty">No active containers match this empty-return window.</p>}

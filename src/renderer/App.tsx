@@ -60,6 +60,7 @@ import ContainerForecast from './pages/ContainerForecast';
 import VesselArrivals from './pages/VesselArrivals';
 import DispatchDashboard from './pages/DispatchDashboard';
 import DispatchCalendar from './pages/DispatchCalendar';
+import DispatchWorksheet from './pages/DispatchWorksheet';
 import EmptyContainerReturnReport from './pages/EmptyContainerReturnReport';
 import LoadBalancer from './pages/LoadBalancer';
 import CustomerPortal from './pages/CustomerPortal';
@@ -112,6 +113,7 @@ const ROUTES_WITH_SHARED_TITLE_BAR = new Set([
   '/container-forecast-history',
   '/dispatch-dashboard',
   '/dispatch-calendar',
+  '/dispatch-worksheet',
   '/empty-container-returns',
   '/production-kpi-history',
   '/production-labor-planner',
@@ -178,6 +180,7 @@ const AppRoutes: React.FC = () => {
       <Route path="/container-forecast-history" element={<ContainerForecast historyMode />} />
       <Route path="/dispatch-dashboard" element={<DispatchDashboard />} />
       <Route path="/dispatch-calendar" element={<DispatchCalendar />} />
+      <Route path="/dispatch-worksheet" element={<DispatchWorksheet />} />
       <Route path="/empty-container-returns" element={<EmptyContainerReturnReport />} />
       <Route path="/load-balancer" element={<LoadBalancer />} />
       <Route path="/load-calculator" element={<Navigate to="/load-balancer" replace />} />

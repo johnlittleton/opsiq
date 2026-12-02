@@ -1,3 +1,5 @@
+import { carrierTypeLabel, type CarrierType } from '../../shared/containerForecast';
+
 export interface DispatchForecastRecord {
   id: number;
   vessel: string;
@@ -12,6 +14,52 @@ export interface DispatchForecastRecord {
   emptyLastFreeDay?: string | null;
   fullPickupLastFreeDay?: string | null;
   dispatchStatus?: string | null;
+  steamshipLine?: string | null;
+  customer?: string | null;
+  commodity?: string | null;
+  carrier?: string | null;
+  carrierType?: CarrierType | null;
+  pickupNumber?: string | null;
+}
+
+export const DISPATCH_SORT_FIELDS = {
+  deliveryEta: 'Delivery ETA',
+  containerNumber: 'Container',
+  vessel: 'Vessel',
+  customer: 'Customer',
+  commodity: 'Commodity',
+  dropOffLocation: 'Drop-off location',
+  carrierType: 'Carrier type',
+  carrier: 'Carrier name',
+  driverLoad: 'Driver / load',
+  pickupNumber: 'Pickup number',
+  fullPickupLastFreeDay: 'Full pickup LFD',
+  emptyLastFreeDay: 'Empty return LFD',
+  releaseStatus: 'Release status',
+  dispatchStatus: 'Dispatch status',
+} as const;
+export type DispatchSortKey = keyof typeof DISPATCH_SORT_FIELDS;
+export type DispatchSortDirection = 'asc' | 'desc';
+
+export function isDispatchSortKey(value: string): value is DispatchSortKey {
+  return Object.prototype.hasOwnProperty.call(DISPATCH_SORT_FIELDS, value);
+}
+
+export function sortDispatchSchedule<T extends DispatchForecastRecord>(records: T[], key: DispatchSortKey, direction: DispatchSortDirection): T[] {
+  const value = (record: T): string => {
+    if (key === 'emptyLastFreeDay') return record.emptyLastFreeDay || record.emptyReturnDate || '';
+    if (key === 'carrierType') return carrierTypeLabel(record.carrierType);
+    if (key === 'dispatchStatus') return record.dispatchStatus || 'Pending';
+    return record[key] || '';
+  };
+  return [...records].sort((first, second) => {
+    const left = value(first).trim();
+    const right = value(second).trim();
+    if (!left && right) return 1;
+    if (left && !right) return -1;
+    const compared = left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' });
+    return (direction === 'asc' ? compared : -compared) || first.id - second.id;
+  });
 }
 
 const startOfLocalDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
@@ -66,6 +114,21 @@ export function getDispatchHeadsUp(records: DispatchForecastRecord[], horizonDay
 export function getDispatchDailySchedule(records: DispatchForecastRecord[], date: string): DispatchForecastRecord[] {
   return records.filter((record) => record.deliveryEta?.slice(0, 10) === date)
     .sort((first, second) => String(first.deliveryEta).localeCompare(String(second.deliveryEta)));
+}
+
+export function getDispatchDailyBreakout(records: DispatchForecastRecord[], date: string) {
+  const selectedDay = parseDate(date);
+  const active = records.filter(record => String(record.dispatchStatus || '').trim().toLowerCase() !== 'done');
+  const matches = (value: string | null | undefined, overdue: boolean) => {
+    const day = parseDate(value);
+    return selectedDay !== null && day !== null && (overdue ? day < selectedDay : day === selectedDay);
+  };
+  return {
+    loadsDue: active.filter(record => matches(record.fullPickupLastFreeDay, false)),
+    emptiesDue: active.filter(record => matches(record.emptyLastFreeDay || record.emptyReturnDate, false)),
+    loadsOverdue: active.filter(record => matches(record.fullPickupLastFreeDay, true)),
+    emptiesOverdue: active.filter(record => matches(record.emptyLastFreeDay || record.emptyReturnDate, true)),
+  };
 }
 
 export function getDispatchAttentionReasons(record: DispatchForecastRecord, metrics: ReturnType<typeof getDispatchHeadsUp>): string[] {

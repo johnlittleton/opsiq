@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Pencil, Printer, Trash2, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE } from '../services/config';
-import { buildTinCatReportHtml, matchesTinCatSearch, type TinCatScanRecord } from '../data/tinCatReports';
+import { buildTinCatReportHtml, matchesTinCatSearch, sortTinCatScans, type TinCatScanRecord } from '../data/tinCatReports';
 
 export default function TinCatRecords({ scans, period, onUpdated, search: controlledSearch, onSearchChange }: {
   scans: TinCatScanRecord[];
@@ -20,7 +20,7 @@ export default function TinCatRecords({ scans, period, onUpdated, search: contro
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const filtered = controlledSearch === undefined ? scans.filter((scan) => matchesTinCatSearch(scan, search)) : scans;
+  const filtered = sortTinCatScans(controlledSearch === undefined ? scans.filter((scan) => matchesTinCatSearch(scan, search)) : scans);
 
   const printRecords = async (records: TinCatScanRecord[], individual = false) => {
     setError('');
