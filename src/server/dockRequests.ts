@@ -10,7 +10,8 @@ const tables = (id: string) => `
     id ${id}, door_id INTEGER NOT NULL, container_number TEXT NOT NULL,
     delivery_time TEXT NOT NULL, status TEXT NOT NULL, created_by TEXT NOT NULL,
     created_at TEXT NOT NULL, initial_message TEXT NOT NULL, approved_by TEXT, approved_at TEXT,
-    appointment_id INTEGER, appointment_confirmation TEXT, request_type TEXT NOT NULL DEFAULT 'Inbound'
+    appointment_id INTEGER, appointment_confirmation TEXT, request_type TEXT NOT NULL DEFAULT 'Inbound',
+    denied_by TEXT, denied_at TEXT
   );
   CREATE TABLE IF NOT EXISTS dock_request_messages (
     id ${id}, request_id INTEGER NOT NULL REFERENCES dock_requests(id),
@@ -23,6 +24,46 @@ interface Storage {
   run(sql: string, values?: unknown[]): Promise<number>;
   insert(sql: string, values: unknown[]): Promise<number>;
   approve(id: number, user: string, contact: DockRequestAppointmentContact): Promise<DockRequestAppointment | null>;
+  edit(id: number, expected: EditSnapshot, changes: EditDetails, user: string): Promise<DockRequestAppointment | null>;
+}
+
+interface EditDetails {
+  doorId: number;
+  type: DockRequest['type'];
+  containerNumber: string;
+  deliveryTime: string;
+  message: string;
+}
+interface EditSnapshot extends EditDetails {
+  status: 'pending' | 'approved';
+}
+class EditConflict extends Error {}
+
+function assertEditable(request: RequestRow | undefined, expected: EditSnapshot) {
+  if (!request || request.status !== expected.status || request.doorId !== expected.doorId
+    || request.type !== expected.type || request.containerNumber !== expected.containerNumber
+    || request.deliveryTime !== expected.deliveryTime || request.initialMessage !== expected.message) {
+    throw new EditConflict('This request changed or is no longer editable. Close and reopen it before trying again.');
+  }
+}
+
+function editAudit(request: RequestRow, changes: EditDetails): string {
+  return `Request details edited:\nDoor: ${request.doorId} -> ${changes.doorId}\nType: ${request.type} -> ${changes.type}\nContainer: ${request.containerNumber} -> ${changes.containerNumber}\nDelivery: ${request.deliveryTime} -> ${changes.deliveryTime}\nOriginal message before edit: ${request.initialMessage}\nOriginal message after edit: ${changes.message}`;
+}
+
+function appointmentChanges(request: RequestRow, changes: EditDetails, appointment: {
+  appointmentDate: string; appointmentTime: string; type: string; doorId: number | null;
+  pickupNumber: string | null; notes: string | null;
+}) {
+  const oldInput = appointmentInput(request, { company: '', contactName: '', contactPhone: '' });
+  if (appointment.appointmentDate !== oldInput.appointmentDate || appointment.appointmentTime !== oldInput.appointmentTime
+    || appointment.type !== oldInput.type || appointment.doorId !== oldInput.doorId
+    || appointment.pickupNumber !== oldInput.pickupNumber || appointment.notes !== oldInput.notes) {
+    throw new EditConflict('The linked appointment was changed separately. Review it in the scheduler before editing this request.');
+  }
+  return appointmentInput({ ...request, doorId: changes.doorId, type: changes.type,
+    containerNumber: changes.containerNumber, deliveryTime: changes.deliveryTime, initialMessage: changes.message },
+  { company: '', contactName: '', contactPhone: '' });
 }
 
 function appointmentInput(request: RequestRow, contact: DockRequestAppointmentContact): DockRequestAppointmentInput {
@@ -51,6 +92,8 @@ export function sqliteDockRequestStorage(
   if (!columns.some(column => column.name === 'appointment_id')) database.exec('ALTER TABLE dock_requests ADD COLUMN appointment_id INTEGER');
   if (!columns.some(column => column.name === 'appointment_confirmation')) database.exec('ALTER TABLE dock_requests ADD COLUMN appointment_confirmation TEXT');
   if (!columns.some(column => column.name === 'request_type')) database.exec("ALTER TABLE dock_requests ADD COLUMN request_type TEXT NOT NULL DEFAULT 'Inbound'");
+  if (!columns.some(column => column.name === 'denied_by')) database.exec('ALTER TABLE dock_requests ADD COLUMN denied_by TEXT');
+  if (!columns.some(column => column.name === 'denied_at')) database.exec('ALTER TABLE dock_requests ADD COLUMN denied_at TEXT');
   return {
     async all<T>(sql: string, values: unknown[] = []) { return database.prepare(sql).all(...values) as T[]; },
     async run(sql, values = []) { return database.prepare(sql).run(...values).changes; },
@@ -67,6 +110,29 @@ export function sqliteDockRequestStorage(
         return appointment;
       }).immediate();
     },
+    async edit(id, expected, changes, user) {
+      return database.transaction(() => {
+        const request = database.prepare(`SELECT ${requestColumns} FROM dock_requests WHERE id = ?`).get(id) as RequestRow | undefined;
+        assertEditable(request, expected);
+        if (!request) throw new EditConflict('Request not found.');
+        let updated: DockRequestAppointment | null = null;
+        if (request.status === 'approved') {
+          const appointment = database.prepare('SELECT * FROM appointments WHERE id = ?').get(request.appointmentId) as
+            (DockRequestAppointment & { appointmentDate: string; appointmentTime: string; type: string; doorId: number | null; pickupNumber: string | null; notes: string | null }) | undefined;
+          if (!appointment) throw new EditConflict('The linked appointment no longer exists. Review the request before editing.');
+          const next = appointmentChanges(request, changes, appointment);
+          database.prepare(`UPDATE appointments SET appointmentDate = ?, appointmentTime = ?, type = ?, doorId = ?,
+            pickupNumber = ?, notes = ?, updatedAt = ? WHERE id = ?`).run(next.appointmentDate, next.appointmentTime,
+            next.type, next.doorId, next.pickupNumber, next.notes, new Date().toISOString(), appointment.id);
+          updated = database.prepare('SELECT * FROM appointments WHERE id = ?').get(appointment.id) as DockRequestAppointment;
+        }
+        database.prepare(`UPDATE dock_requests SET door_id = ?, request_type = ?, container_number = ?, delivery_time = ?, initial_message = ? WHERE id = ?`)
+          .run(changes.doorId, changes.type, changes.containerNumber, changes.deliveryTime, changes.message, id);
+        database.prepare('INSERT INTO dock_request_messages (request_id, sender_name, text, created_at) VALUES (?, ?, ?, ?)')
+          .run(id, user, editAudit(request, changes), new Date().toISOString());
+        return updated;
+      }).immediate();
+    },
   };
 }
 
@@ -80,6 +146,8 @@ export function postgresDockRequestStorage(
       ALTER TABLE dock_requests ADD COLUMN IF NOT EXISTS appointment_id INTEGER;
       ALTER TABLE dock_requests ADD COLUMN IF NOT EXISTS appointment_confirmation TEXT;
       ALTER TABLE dock_requests ADD COLUMN IF NOT EXISTS request_type TEXT NOT NULL DEFAULT 'Inbound';
+      ALTER TABLE dock_requests ADD COLUMN IF NOT EXISTS denied_by TEXT;
+      ALTER TABLE dock_requests ADD COLUMN IF NOT EXISTS denied_at TEXT;
     `).catch((error) => { ready = undefined; throw error; });
     return ready;
   };
@@ -118,6 +186,40 @@ export function postgresDockRequestStorage(
         client.release();
       }
     },
+    async edit(id, expected, changes, user) {
+      await initialize();
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const request = (await client.query<RequestRow>(`SELECT ${requestColumns} FROM dock_requests WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+        assertEditable(request, expected);
+        if (!request) throw new EditConflict('Request not found.');
+        let updated: DockRequestAppointment | null = null;
+        if (request.status === 'approved') {
+          const result = await client.query(`SELECT *, appointment_date AS "appointmentDate", appointment_time AS "appointmentTime",
+            door_id AS "doorId", pickup_number AS "pickupNumber" FROM appointments WHERE id = $1 FOR UPDATE`, [request.appointmentId]);
+          const appointment = result.rows[0];
+          if (!appointment) throw new EditConflict('The linked appointment no longer exists. Review the request before editing.');
+          const next = appointmentChanges(request, changes, appointment);
+          const updatedResult = await client.query(`UPDATE appointments SET appointment_date = $1, appointment_time = $2, type = $3,
+            door_id = $4, pickup_number = $5, notes = $6, updated_at = $7 WHERE id = $8 RETURNING *`,
+          [next.appointmentDate, next.appointmentTime, next.type, next.doorId, next.pickupNumber, next.notes, new Date().toISOString(), appointment.id]);
+          updated = Object.fromEntries(Object.entries(updatedResult.rows[0]).map(([key, value]) =>
+            [key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()), value])) as DockRequestAppointment;
+        }
+        await client.query(`UPDATE dock_requests SET door_id = $1, request_type = $2, container_number = $3, delivery_time = $4, initial_message = $5 WHERE id = $6`,
+          [changes.doorId, changes.type, changes.containerNumber, changes.deliveryTime, changes.message, id]);
+        await client.query('INSERT INTO dock_request_messages (request_id, sender_name, text, created_at) VALUES ($1, $2, $3, $4)',
+          [id, user, editAudit(request, changes), new Date().toISOString()]);
+        await client.query('COMMIT');
+        return updated;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
   };
 }
 
@@ -125,7 +227,8 @@ type RequestRow = Omit<DockRequest, 'messages'> & { initialMessage: string };
 const requestColumns = `id, door_id AS "doorId", container_number AS "containerNumber",
   delivery_time AS "deliveryTime", status, created_by AS "createdBy", created_at AS "createdAt",
   initial_message AS "initialMessage", approved_by AS "approvedBy", approved_at AS "approvedAt",
-  appointment_id AS "appointmentId", appointment_confirmation AS "appointmentConfirmation", request_type AS "type"`;
+  appointment_id AS "appointmentId", appointment_confirmation AS "appointmentConfirmation", request_type AS "type",
+  denied_by AS "deniedBy", denied_at AS "deniedAt"`;
 const messageColumns = `id, request_id AS "requestId", sender_name AS "senderName", text, created_at AS "createdAt"`;
 
 export class DockRequestService {
@@ -160,7 +263,7 @@ export class DockRequestService {
   async message(id: number, text: string, user: string): Promise<boolean> {
     const changed = await this.storage.run(
       `INSERT INTO dock_request_messages (request_id, sender_name, text, created_at)
-       SELECT id, ?, ?, ? FROM dock_requests WHERE id = ? AND status != 'closed'`,
+       SELECT id, ?, ?, ? FROM dock_requests WHERE id = ? AND status IN ('pending', 'approved')`,
       [user, text, new Date().toISOString(), id],
     );
     return changed > 0;
@@ -173,12 +276,32 @@ export class DockRequestService {
   async close(id: number): Promise<boolean> {
     return (await this.storage.run(`UPDATE dock_requests SET status = 'closed' WHERE id = ? AND status = 'approved'`, [id])) > 0;
   }
+
+  async deny(id: number, user: string): Promise<boolean> {
+    return (await this.storage.run(
+      `UPDATE dock_requests SET status = 'denied', denied_by = ?, denied_at = ? WHERE id = ? AND status = 'pending'`,
+      [user, new Date().toISOString(), id],
+    )) > 0;
+  }
+
+  async edit(id: number, expected: EditSnapshot, changes: EditDetails, user: string): Promise<DockRequestAppointment | null> {
+    return this.storage.edit(id, expected, changes, user);
+  }
+}
+
+function validDetails(value: EditDetails): boolean {
+  return value && Number.isInteger(value.doorId) && value.doorId >= 1 && value.doorId <= 39
+    && (value.type === 'Inbound' || value.type === 'Outbound')
+    && typeof value.containerNumber === 'string' && !!value.containerNumber.trim() && value.containerNumber.trim().length <= 100
+    && typeof value.deliveryTime === 'string' && !!value.deliveryTime.trim() && !Number.isNaN(Date.parse(value.deliveryTime))
+    && typeof value.message === 'string' && !!value.message.trim() && value.message.trim().length <= 2000;
 }
 
 export function createDockRequestRouter(
   service: DockRequestService,
   getUser: (header?: string) => Promise<{ name: string } | null>,
   onAppointmentCreated: (appointment: DockRequestAppointment) => void,
+  onAppointmentUpdated: (appointment: DockRequestAppointment) => void = () => {},
 ) {
   const router = Router();
   router.use(async (req, res, next) => {
@@ -217,7 +340,23 @@ export function createDockRequestRouter(
       res.status(201).json({ success: true });
     } catch (error) { next(error); }
   });
-  router.post('/:id/:action(approve|close)', async (req, res, next) => {
+  router.post('/:id/edit', async (req, res, next) => {
+    const id = Number(req.params.id);
+    const { expected, changes } = req.body || {};
+    if (!Number.isSafeInteger(id) || id < 1 || !validDetails(expected) || !validDetails(changes)
+      || (expected.status !== 'pending' && expected.status !== 'approved')) {
+      return res.status(400).json({ error: 'Provide valid request details and an editable request state.' });
+    }
+    try {
+      const appointment = await service.edit(id, expected, { ...changes, containerNumber: changes.containerNumber.trim(), message: changes.message.trim() }, res.locals.dockRequestUser);
+      if (appointment) onAppointmentUpdated(appointment);
+      res.json({ success: true });
+    } catch (error) {
+      if (error instanceof EditConflict) return res.status(409).json({ error: error.message });
+      next(error);
+    }
+  });
+  router.post('/:id/:action(approve|close|deny)', async (req, res, next) => {
     const id = Number(req.params.id);
     if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid request.' });
     try {
@@ -232,6 +371,10 @@ export function createDockRequestRouter(
         if (!appointment) return res.status(409).json({ error: 'Request not found or already approved. Refresh to see its appointment.' });
         onAppointmentCreated(appointment);
         return res.json({ success: true, appointment });
+      }
+      if (req.params.action === 'deny') {
+        if (!await service.deny(id, res.locals.dockRequestUser)) return res.status(409).json({ error: 'Request not found or no longer pending.' });
+        return res.json({ success: true, requestId: id, status: 'denied' });
       }
       const changed = await service.close(id);
       if (!changed) return res.status(409).json({ error: 'Request not found or its status has changed.' });

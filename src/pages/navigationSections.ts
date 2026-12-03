@@ -45,12 +45,10 @@ export function getNavigationSections(userRole: string, hasRestrictedAccess: boo
       id: 'inventory-control',
       title: 'Inventory Control',
       icon: '🏷️',
-      description: 'Receive, locate, move, and review inventory',
+      description: 'Scan customer pallets in and out and track cases by cooler',
       tools: [
-        { icon: '📊', title: 'Inventory Dashboard', description: 'Review on-hand pallets, storage utilization, and recent movement', path: '/inventory-dashboard' },
-        { icon: '🏷️', title: 'Pallet Inventory', description: 'Receive, locate, move, and ship customer pallets', path: '/pallet-tracker' },
-        { icon: '📜', title: 'Pallet History & Live Feed', description: 'Search pallet transactions and current inventory', path: '/inventory-pallet-history' },
-        { icon: '🔎', title: 'Inventory Auditor', description: 'Run and reconcile inventory audits', path: '/inventory-auditor' },
+        { icon: '🏷️', title: 'Pallet Scanning', description: 'Open separate Receiving, Shipping, and Inventory Tracking pages', path: '/pallet-tracker' },
+        { icon: '📜', title: 'Inventory Tracking', description: 'Select a customer to view current pallets, cases, and coolers', path: '/inventory-pallet-history' },
       ],
     },
     {

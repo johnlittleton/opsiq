@@ -43,6 +43,8 @@ import CombinedLiveOperationsDashboard from './pages/CombinedLiveOperationsDashb
 import WorkOrderHistory from './pages/WorkOrderHistory';
 import DowntimeHistory from './pages/DowntimeHistory';
 import PalletTracker from './pages/PalletTracker';
+import PalletScanning from './pages/PalletScanning';
+import PalletScanHistory from './pages/PalletScanHistory';
 import PalletInventoryHistory from './pages/PalletInventoryHistory';
 import InventoryControlDashboard from './pages/InventoryControlDashboard';
 import ForcedAirCooling from './pages/ForcedAirCooling';
@@ -209,7 +211,11 @@ const AppRoutes: React.FC = () => {
       <Route path="/production-capacity-history" element={<ProductionCapacityHistory />} />
       <Route path="/production-line-controller" element={<ProductionLineController />} />
       <Route path="/dashboard" element={<ProductionDashboard />} />
-      <Route path="/pallet-tracker" element={<PalletTracker />} />
+      <Route path="/pallet-tracker" element={<PalletScanning />} />
+      <Route path="/pallet-receiving" element={<PalletTracker key="receiving" operation="RECEIVE" />} />
+      <Route path="/pallet-shipping" element={<PalletTracker key="shipping" operation="SHIP" />} />
+      <Route path="/pallet-receiving-history" element={<PalletScanHistory key="receiving-history" operation="RECEIVE" />} />
+      <Route path="/pallet-shipping-history" element={<PalletScanHistory key="shipping-history" operation="SHIP" />} />
       <Route path="/inventory-pallet-history" element={<PalletInventoryHistory />} />
       <Route path="/work-order-history" element={<WorkOrderHistory />} />
       <Route path="/downtime-history" element={<DowntimeHistory />} />

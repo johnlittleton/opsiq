@@ -52,12 +52,30 @@ On first launch, the application will automatically:
 4. Approval creates one appointment of the selected type in the existing scheduler and shows its confirmation number in the conversation. Older requests created before the type selector default to Inbound.
 5. When the driver arrives, shipping clerks use the existing **Driver Check-In** screen. Approval does not check the driver in or change the door status.
 
+To decline a pending request, Shipping & Receiving selects **Deny request**. After the denial saves, the conversation closes and that request is removed from the door's message cloud and active request count. The denied request, employee, time, and conversation remain available in **Dock Requests** for review; no appointment is created. **Cancel approval** only cancels entering appointment details and leaves the request pending.
+
+Dispatch and Shipping & Receiving can edit pending or approved requests in the conversation. Approved edits update the linked appointment; separately changed appointments must be reviewed before editing. A door change does not move an already checked-in driver or update the live dock assignment. Request edits are recorded in the conversation.
+
 Other appointment creation and check-in workflows are unchanged.
 
 Dock Dashboard does not display the Dock Alerts overlay. Offline/blocked entries hide live elapsed timers and overdue tile badges; timers for active entries and historical records are unchanged.
 
 #### Tin Cat Scans
 Scanned Tin Cats automatically display in numerical barcode order (1, 2, 3, 10, 20), regardless of scanning order. History and printed reports use the same order. Original barcode numbers, scan times, and correction history are retained.
+
+#### Pallet Scanning and Inventory Tracking
+Inventory Control has two tools: **Pallet Scanning** and **Inventory Tracking**.
+
+Open **Pallet Scanning** to choose **Receiving**, **Shipping**, or **Inventory Tracking** using the navigation buttons. Each opens its own page. Each page has a **Pallet Scanning** button to return to the launch page, plus shortcuts to the other inventory pages. Receiving and Shipping are no longer modes on the same page; each starts with its own blank scan form.
+
+- **Receive:** select a customer and cooler, enter the cases on this pallet and press Enter, then scan its barcode. Receiving saves automatically without clicking **Receive pallet**. You can also scan the barcode first, then enter its cases and press Enter. The pallet is received directly into the cooler; no lane or position scans are required. Customer and cooler stay selected for the next pallet, but cases must be entered for each pallet. Missing Coolers **1 through 8** are preconfigured automatically without replacing existing locations. Use **Add a cooler** on this screen to register additional cooler barcodes or numbers.
+- **Ship:** scan the pallet barcode to display its customer, cooler, and available cases. Enter the cases to ship and the required sales order or pick ticket, then select **Confirm shipment**. Shipping only part of a pallet leaves its barcode in inventory with the remaining cases. Shipping the last cases removes it from on-hand stock, not from history. Barcode auto-submit selects the pallet but never confirms a shipment automatically.
+- **Older pallets:** existing locations, timestamps, and history are retained. Missing case counts display **Cases not recorded**. Before shipping one of these pallets, count and enter its current cases. That count and shipment are recorded together; older history is not rewritten.
+- **Inventory Tracking:** select a customer from the dropdown to see only that customer's current on-hand pallets, cases, and coolers. This page and its exports show current stock only, not receiving/shipping history. Customers remain selectable after all their pallets ship. Search, Excel export, and printing use the selected customer and search. Totals explicitly identify pallets with unknown case counts.
+- **Receiving History** and **Shipping History** each have their own pages. Open them using their buttons on **Pallet Scanning**, or use the matching history button on the Receiving/Shipping scan page. Scan pages do not display history tables. Each history page includes its matching scans, customer/search filters, and Excel export/printing. Older scans are retained, including those beyond the latest 50-event feed.
+- Duplicate receiving scans, invalid case quantities, and shipping more cases than remain are rejected. A failed save does not change inventory or history.
+
+The former Inventory Dashboard and Inventory Auditor links are removed from the regular Inventory Control menu. Their stored data and existing routes are retained; FAC and production tracking are unchanged.
 
 #### Container Forecast and Daily Dispatch Worksheet
 - **Qty** counts actual unique container numbers, not pallets or cases. Add multiple numbers under one vessel using commas, semicolons, spaces, or new lines; Qty updates automatically and each container is saved separately.

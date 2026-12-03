@@ -1,4 +1,4 @@
-export type DockRequestStatus = 'pending' | 'approved' | 'closed';
+export type DockRequestStatus = 'pending' | 'approved' | 'denied' | 'closed';
 
 export interface DockRequestMessage {
   id: number;
@@ -19,9 +19,15 @@ export interface DockRequest {
   createdAt: string;
   approvedBy: string | null;
   approvedAt: string | null;
+  deniedBy: string | null;
+  deniedAt: string | null;
   appointmentId: number | null;
   appointmentConfirmation: string | null;
   messages: DockRequestMessage[];
+}
+
+export function isActiveDockRequest(request: DockRequest): boolean {
+  return request.status === 'pending' || request.status === 'approved';
 }
 
 export interface DockRequestAppointmentContact {

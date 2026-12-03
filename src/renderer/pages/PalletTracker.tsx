@@ -1,661 +1,352 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { API_BASE } from '../services/config';
 import { TitleBar } from '../../components/layout/TitleBar';
 import { useAuth } from '../context/AuthContext';
 import { WORK_ORDER_CUSTOMERS } from '../../shared/constants/workOrderCustomers';
-import { Download, FileSpreadsheet, Printer } from 'lucide-react';
-import { exportInventoryWorkbook, printInventoryReport, type InventoryReportSheet } from '../data/inventoryExports';
+import { inventoryCustomer, isPalletCases, palletCooler, requirePalletCases, MAX_PALLET_CASES,
+  type InventoryPallet, type PalletInventoryHistory, type PalletShipment, type TrackerLocation } from '../../shared/palletInventory';
 import './PalletTracker.css';
 
-type Operation = 'RECEIVE' | 'MOVE' | 'SHIP';
-type TrackerView = 'inventory' | 'setup';
-type LocationType = 'COOLER' | 'LANE';
+const errorText = (error: unknown) => error instanceof Error ? error.message : 'Could not complete the inventory operation';
 
-interface TrackerLocation {
-  placardCode: string;
-  locationType: LocationType;
-  coolerPlacard: string | null;
-  isActive: boolean | number;
-}
-
-interface InventoryPallet {
-  palletTag: string;
-  customer: string | null;
-  locationType: 'RECEIVING' | 'COOLER';
-  coolerPlacard: string | null;
-  lanePlacard: string | null;
-  position: number | null;
-  receivedAt: string;
-  updatedAt: string;
-}
-
-interface LocationEvent {
-  id: number;
-  action: string;
-  palletTag: string | null;
-  fromLocation: string | null;
-  toLocation: string | null;
-  referenceNumber: string | null;
-  scannedBy: string;
-  scannedAt: string;
-}
-
-interface LocationInventory {
-  locations: TrackerLocation[];
-  pallets: InventoryPallet[];
-  recentEvents: LocationEvent[];
-}
-
-const AUTO_SUBMIT_DELAY_MS = 250;
-
-const playScanFeedbackTone = (kind: 'success' | 'error') => {
+function playScanFeedbackTone(kind: 'success' | 'error') {
   try {
-    const AudioContextCtor = (window as any).AudioContext || (window as any).webkitAudioContext;
-    if (!AudioContextCtor) {
-      return;
-    }
-
-    const ctx = new AudioContextCtor();
-    const oscillator = ctx.createOscillator();
-    const gainNode = ctx.createGain();
-
-    oscillator.type = 'sine';
+    const context = new AudioContext();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
     oscillator.frequency.value = kind === 'success' ? 880 : 220;
-    gainNode.gain.value = 0.0001;
-
-    oscillator.connect(gainNode);
-    gainNode.connect(ctx.destination);
-
-    const now = ctx.currentTime;
-    gainNode.gain.exponentialRampToValueAtTime(0.08, now + 0.01);
-    gainNode.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
-
-    oscillator.start(now);
-    oscillator.stop(now + 0.13);
-
-    window.setTimeout(() => {
-      void ctx.close().catch(() => undefined);
-    }, 220);
-  } catch {
-    // Keep scanning uninterrupted even if audio output is unavailable.
+    gain.gain.setValueAtTime(0.08, context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.12);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start();
+    oscillator.stop(context.currentTime + 0.13);
+    oscillator.onended = () => { void context.close().catch(error => console.warn('Scan audio could not close:', error)); };
+  } catch (error) {
+    console.warn('Scan audio is unavailable:', error);
   }
-};
+}
 
-const PalletTracker: React.FC = () => {
+interface PalletTrackerProps {
+  operation: 'RECEIVE' | 'SHIP';
+}
+
+const PalletTracker: React.FC<PalletTrackerProps> = ({ operation }) => {
   const navigate = useNavigate();
   const { executiveName, logout } = useAuth();
   const scanInputRef = useRef<HTMLInputElement>(null);
-  const autoSubmitTimerRef = useRef<number | null>(null);
-  const scanInFlightRef = useRef(false);
-
-  const [view, setView] = useState<TrackerView>('inventory');
-  const [operation, setOperation] = useState<Operation>('RECEIVE');
+  const casesInputRef = useRef<HTMLInputElement>(null);
+  const inFlightRef = useRef(false);
+  const attemptedScanRef = useRef('');
+  const [inventory, setInventory] = useState<PalletInventoryHistory>({ locations: [], pallets: [], recentEvents: [], events: [], customers: [] });
+  const [customer, setCustomer] = useState('');
+  const [cooler, setCooler] = useState('');
   const [scanValue, setScanValue] = useState('');
-  const [receiveCustomer, setReceiveCustomer] = useState('');
+  const [casesValue, setCasesValue] = useState('');
+  const [casesCommitted, setCasesCommitted] = useState(false);
+  const [startingCasesValue, setStartingCasesValue] = useState('');
   const [referenceNumber, setReferenceNumber] = useState('');
-  const [pendingMoveStage, setPendingMoveStage] = useState<'PALLET' | 'COOLER' | 'LANE'>('PALLET');
-  const [pendingPalletTag, setPendingPalletTag] = useState('');
-  const [pendingCoolerPlacard, setPendingCoolerPlacard] = useState('');
-  const [locationAction, setLocationAction] = useState<'ADD' | 'REMOVE'>('ADD');
-  const [locationType, setLocationType] = useState<LocationType>('COOLER');
-  const [parentCooler, setParentCooler] = useState('');
-  const [search, setSearch] = useState('');
-  const [customerFilter, setCustomerFilter] = useState('');
+  const [selectedPallet, setSelectedPallet] = useState<InventoryPallet | null>(null);
+  const [newCooler, setNewCooler] = useState('');
   const [autoSubmitEnabled, setAutoSubmitEnabled] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [inventory, setInventory] = useState<LocationInventory>({ locations: [], pallets: [], recentEvents: [] });
-  const [statusMessage, setStatusMessage] = useState('Ready to receive pallets');
-  const [errorMessage, setErrorMessage] = useState('');
   const [loading, setLoading] = useState(false);
-  const [inventoryUpdatedAt, setInventoryUpdatedAt] = useState<Date | null>(null);
-
-  const parseApiResponse = useCallback(async (response: Response) => {
-    const contentType = response.headers.get('content-type') || '';
-    if (!contentType.includes('application/json')) {
-      throw new Error(`Unexpected response from server (${response.status}). Refresh the app and try again.`);
-    }
-    return response.json();
-  }, []);
+  const [status, setStatus] = useState(operation === 'RECEIVE'
+    ? 'Select a customer, cooler, and case quantity, then scan a pallet.'
+    : 'Scan a pallet to see its customer and available cases.');
+  const [error, setError] = useState('');
 
   const loadInventory = useCallback(async () => {
-    try {
-      const response = await fetch(`${API_BASE}/api/production/pallet-tracker/location-inventory`);
-      if (!response.ok) throw new Error('Failed to load pallet inventory');
-      const data = await parseApiResponse(response);
-      setInventory({
-        locations: Array.isArray(data.locations) ? data.locations : [],
-        pallets: Array.isArray(data.pallets) ? data.pallets : [],
-        recentEvents: Array.isArray(data.recentEvents) ? data.recentEvents : [],
-      });
-      setInventoryUpdatedAt(new Date());
-    } catch (error: any) {
-      console.error('Failed to load pallet inventory:', error);
-      setErrorMessage(error?.message || 'Failed to load pallet inventory');
+    const response = await fetch(`${API_BASE}/api/production/pallet-tracker/location-history`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data?.error || 'Could not load inventory');
+    if (!Array.isArray(data.locations) || !Array.isArray(data.pallets) || !Array.isArray(data.recentEvents)
+      || !Array.isArray(data.events) || !Array.isArray(data.customers)) {
+      throw new Error('The server returned an invalid inventory response');
     }
-  }, [parseApiResponse]);
+    const result: PalletInventoryHistory = data;
+    setInventory(result);
+    return result;
+  }, []);
 
   useEffect(() => {
-    setErrorMessage('');
-    void loadInventory();
-    const refreshId = window.setInterval(() => void loadInventory(), 10000);
-    return () => window.clearInterval(refreshId);
+    const refresh = () => { void loadInventory().catch(error => setError(errorText(error))); };
+    refresh();
+    const interval = window.setInterval(refresh, 10000);
+    return () => window.clearInterval(interval);
   }, [loadInventory]);
 
   useEffect(() => {
-    scanInputRef.current?.focus();
-  }, [view, operation, pendingMoveStage, locationAction, locationType]);
+    if (loading) return;
+    if (selectedPallet) casesInputRef.current?.focus();
+    else scanInputRef.current?.focus();
+  }, [selectedPallet, loading, operation]);
 
-  const activeCoolers = useMemo(
-    () => inventory.locations.filter((location) => location.locationType === 'COOLER' && Boolean(location.isActive)),
-    [inventory.locations]
-  );
-  const activeLanes = useMemo(
-    () => inventory.locations.filter((location) => location.locationType === 'LANE' && Boolean(location.isActive)),
-    [inventory.locations]
-  );
-  const coolerPalletCount = inventory.pallets.filter((pallet) => pallet.locationType === 'COOLER').length;
-  const receivingPalletCount = inventory.pallets.filter((pallet) => pallet.locationType === 'RECEIVING').length;
-  const customerInventory = useMemo(() => {
-    const grouped = new Map<string, InventoryPallet[]>();
-    inventory.pallets.forEach((pallet) => {
-      const customer = pallet.customer?.trim() || 'Unassigned';
-      grouped.set(customer, [...(grouped.get(customer) || []), pallet]);
-    });
-    return Array.from(grouped.entries()).sort(([first], [second]) => first.localeCompare(second));
-  }, [inventory.pallets]);
-  const filteredPallets = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase();
-    return inventory.pallets.filter((pallet) => !customerFilter || (pallet.customer?.trim() || 'Unassigned') === customerFilter)
-      .filter((pallet) => !normalizedSearch || [
-        pallet.palletTag,
-        pallet.customer,
-        pallet.locationType,
-        pallet.coolerPlacard,
-        pallet.lanePlacard,
-        pallet.position == null ? '' : String(pallet.position),
-      ].some((value) => String(value || '').toLowerCase().includes(normalizedSearch)));
-  }, [inventory.pallets, search, customerFilter]);
-
-  const postInventoryAction = async (path: string, body: Record<string, unknown>) => {
+  const postAction = useCallback(async <T,>(path: string, body: Record<string, unknown>): Promise<T> => {
     const response = await fetch(`${API_BASE}/api/production/pallet-tracker/${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...body, scannedBy: executiveName || 'Unknown' }),
     });
-    const result = await parseApiResponse(response);
-    if (!response.ok) throw new Error(result?.error || 'Could not save inventory scan');
-    return result;
-  };
+    const data = await response.json();
+    if (!response.ok) throw new Error(data?.error || 'Could not save inventory scan');
+    return data;
+  }, [executiveName]);
 
-  const finishScan = async (successMessage: string) => {
-    await loadInventory();
-    setStatusMessage(successMessage);
-    if (soundEnabled) playScanFeedbackTone('success');
-    setScanValue('');
-    scanInputRef.current?.focus();
-  };
+  const refreshAfterSave = useCallback(async () => {
+    try { await loadInventory(); }
+    catch (error) { setError(`Scan saved, but inventory could not refresh: ${errorText(error)}`); }
+  }, [loadInventory]);
 
-  const submitOperationScan = async (rawValue: string) => {
-    const scannedValue = rawValue.trim();
-    if (!scannedValue || loading || scanInFlightRef.current) return;
-    scanInFlightRef.current = true;
-    if (autoSubmitTimerRef.current) {
-      window.clearTimeout(autoSubmitTimerRef.current);
-      autoSubmitTimerRef.current = null;
-    }
+  const submitBarcode = useCallback(async (rawValue: string) => {
+    const palletTag = rawValue.trim();
+    if (!palletTag || inFlightRef.current) return;
+    inFlightRef.current = true;
     setLoading(true);
-    setErrorMessage('');
+    setError('');
     try {
-      if (view === 'setup') {
-        if (locationAction === 'ADD') {
-          const location = await postInventoryAction('locations', {
-            locationType,
-            placardCode: scannedValue,
-            coolerPlacard: locationType === 'LANE' ? parentCooler : undefined,
-          });
-          await finishScan(`${location.locationType} placard added: ${location.placardCode}`);
-        } else {
-          const response = await fetch(`${API_BASE}/api/production/pallet-tracker/locations/${encodeURIComponent(scannedValue)}`, {
-            method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ scannedBy: executiveName || 'Unknown' }),
-          });
-          const result = await parseApiResponse(response);
-          if (!response.ok) throw new Error(result?.error || 'Could not remove location');
-          await finishScan(`Location removed: ${result.placardCode}`);
-        }
-        return;
-      }
-
       if (operation === 'RECEIVE') {
-        if (!receiveCustomer.trim()) throw new Error('Select or enter a customer before receiving pallets');
-        await postInventoryAction('receive', { palletTag: scannedValue, customer: receiveCustomer.trim() });
-        await finishScan(`Pallet ${scannedValue} received for ${receiveCustomer.trim()}`);
-      } else if (operation === 'SHIP') {
-        if (!referenceNumber.trim()) throw new Error('Enter a sales order or pick ticket before scanning pallets');
-        await postInventoryAction('ship', { palletTag: scannedValue, referenceNumber: referenceNumber.trim() });
-        await finishScan(`Pallet ${scannedValue} shipped on ${referenceNumber.trim()}`);
-      } else if (pendingMoveStage === 'PALLET') {
-        setPendingPalletTag(scannedValue);
-        setPendingMoveStage('COOLER');
-        setStatusMessage(`Pallet ${scannedValue} selected. Scan the destination cooler placard.`);
+        if (!customer) throw new Error('Select a customer before receiving');
+        if (!cooler) throw new Error('Select a cooler before receiving');
+        const cases = requirePalletCases(Number(casesValue));
+        attemptedScanRef.current = palletTag;
+        const pallet = await postAction<InventoryPallet>('receive', { palletTag, customer, coolerPlacard: cooler, cases });
+        setInventory(current => ({ ...current, pallets: [...current.pallets.filter(item => item.palletTag !== palletTag), pallet] }));
+        setStatus(`Received ${palletTag}: ${cases} cases for ${customer} in Cooler ${cooler}.`);
         setScanValue('');
-      } else if (pendingMoveStage === 'COOLER') {
-        const cooler = activeCoolers.find((location) => location.placardCode.toLowerCase() === scannedValue.toLowerCase());
-        if (!cooler) throw new Error(`Cooler placard ${scannedValue} is not configured. Add it in Location Setup first.`);
-        setPendingCoolerPlacard(cooler.placardCode);
-        setPendingMoveStage('LANE');
-        setStatusMessage(`Cooler ${cooler.placardCode} selected. Scan its lane placard.`);
-        setScanValue('');
+        setCasesValue('');
+        setCasesCommitted(false);
+        if (soundEnabled) playScanFeedbackTone('success');
+        await refreshAfterSave();
       } else {
-        const result = await postInventoryAction('move', {
-          palletTag: pendingPalletTag,
-          coolerPlacard: pendingCoolerPlacard,
-          lanePlacard: scannedValue,
-        });
-        await finishScan(`Pallet ${pendingPalletTag} placed at ${pendingCoolerPlacard} / ${result.lanePlacard} / position ${result.position}`);
-        setPendingPalletTag('');
-        setPendingCoolerPlacard('');
-        setPendingMoveStage('PALLET');
+        attemptedScanRef.current = palletTag;
+        setSelectedPallet(null);
+        const current = await loadInventory();
+        const pallet = current.pallets.find(item => item.palletTag === palletTag);
+        if (!pallet) throw new Error(`Pallet ${palletTag} is not in inventory`);
+        setSelectedPallet(pallet);
+        setCasesValue('');
+        setStartingCasesValue('');
+        setScanValue('');
+        setStatus(`Pallet ${palletTag} selected. Enter cases to ship and confirm the shipment.`);
       }
-    } catch (error: any) {
-      setErrorMessage(error?.message || 'Failed to record scan');
-      setStatusMessage('Scan was not recorded');
+    } catch (error) {
+      setError(errorText(error));
+      setStatus('Scan was not recorded.');
       if (soundEnabled) playScanFeedbackTone('error');
-      setScanValue('');
-      if (operation === 'MOVE') {
-        setPendingPalletTag('');
-        setPendingCoolerPlacard('');
-        setPendingMoveStage('PALLET');
-      }
-      scanInputRef.current?.focus();
     } finally {
-      scanInFlightRef.current = false;
+      inFlightRef.current = false;
+      setLoading(false);
+    }
+  }, [operation, customer, cooler, casesValue, postAction, soundEnabled, refreshAfterSave, loadInventory]);
+
+  useEffect(() => {
+    const candidate = scanValue.trim();
+    if (loading || !candidate || attemptedScanRef.current === candidate) return;
+    if (operation === 'SHIP' && !autoSubmitEnabled) return;
+    if (operation === 'RECEIVE' && (!customer || !cooler || !casesCommitted || !isPalletCases(Number(casesValue)))) return;
+    const timer = window.setTimeout(() => { void submitBarcode(candidate); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [scanValue, autoSubmitEnabled, loading, operation, customer, cooler, casesValue, casesCommitted, submitBarcode]);
+
+  const commitReceivingCases = () => {
+    try {
+      requirePalletCases(Number(casesValue));
+      setCasesCommitted(true);
+      setError('');
+      return true;
+    } catch (error) {
+      setCasesCommitted(false);
+      setError(errorText(error));
+      return false;
+    }
+  };
+
+  const shipCases = async () => {
+    if (!selectedPallet || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setLoading(true);
+    setError('');
+    try {
+      const cases = requirePalletCases(Number(casesValue), 'Cases to ship');
+      const startingCases = selectedPallet.cases == null
+        ? requirePalletCases(Number(startingCasesValue), 'Current pallet cases') : undefined;
+      const available = requirePalletCases(selectedPallet.cases ?? startingCases, 'Current pallet cases');
+      if (cases > available) throw new Error(`Only ${available} cases are available on this pallet`);
+      if (!referenceNumber.trim()) throw new Error('Enter a sales order or pick ticket before shipping');
+      const result = await postAction<PalletShipment>('ship', {
+        palletTag: selectedPallet.palletTag, cases, startingCases, referenceNumber: referenceNumber.trim(),
+      });
+      setInventory(current => ({
+        ...current,
+        pallets: result.remainingCases === 0
+          ? current.pallets.filter(pallet => pallet.palletTag !== result.palletTag)
+          : current.pallets.map(pallet => pallet.palletTag === result.palletTag ? { ...pallet, cases: result.remainingCases } : pallet),
+      }));
+      setStatus(`Shipped ${result.cases} cases from ${result.palletTag}. ${result.remainingCases} cases remain${result.remainingCases === 0 ? '; pallet removed from on-hand inventory' : ''}.`);
+      setSelectedPallet(null);
+      setCasesValue('');
+      setCasesCommitted(false);
+      setStartingCasesValue('');
+      setScanValue('');
+      if (soundEnabled) playScanFeedbackTone('success');
+      await refreshAfterSave();
+    } catch (error) {
+      setError(errorText(error));
+      setStatus('Shipment was not recorded.');
+      if (soundEnabled) playScanFeedbackTone('error');
+    } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   };
 
-  const handleScanKeyDown: React.KeyboardEventHandler<HTMLInputElement> = (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      void submitOperationScan(scanValue);
-    }
+  const addCooler = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (inFlightRef.current || !newCooler.trim()) return;
+    inFlightRef.current = true;
+    setLoading(true);
+    setError('');
+    try {
+      const location = await postAction<TrackerLocation>('locations', { locationType: 'COOLER', placardCode: newCooler.trim() });
+      setInventory(current => ({ ...current, locations: [...current.locations.filter(item => item.placardCode !== location.placardCode), location] }));
+      setCooler(location.placardCode);
+      setNewCooler('');
+      setStatus(`Cooler ${location.placardCode} is ready for receiving.`);
+      await refreshAfterSave();
+    } catch (error) { setError(errorText(error)); }
+    finally { inFlightRef.current = false; setLoading(false); }
   };
 
-  useEffect(() => {
-    if (!autoSubmitEnabled || loading) return;
-    const candidate = scanValue.trim();
-    if (!candidate) return;
-
-    if (autoSubmitTimerRef.current) {
-      window.clearTimeout(autoSubmitTimerRef.current);
-    }
-
-    autoSubmitTimerRef.current = window.setTimeout(() => {
-      void submitOperationScan(candidate);
-    }, AUTO_SUBMIT_DELAY_MS);
-
-    return () => {
-      if (autoSubmitTimerRef.current) {
-        window.clearTimeout(autoSubmitTimerRef.current);
-        autoSubmitTimerRef.current = null;
-      }
-    };
-  }, [autoSubmitEnabled, loading, scanValue, view, operation, pendingMoveStage, pendingPalletTag, pendingCoolerPlacard, locationAction, locationType, parentCooler, referenceNumber, activeCoolers, executiveName, soundEnabled, receiveCustomer]);
-
-  const cancelMove = () => {
-    setPendingPalletTag('');
-    setPendingCoolerPlacard('');
-    setPendingMoveStage('PALLET');
-    setScanValue('');
-    setStatusMessage('Move cancelled. Ready to scan a pallet.');
-  };
-
-  const scannerLabel = view === 'setup'
-    ? locationAction === 'ADD'
-      ? `Scan ${locationType.toLowerCase()} placard`
-      : 'Scan placard to remove'
-    : operation === 'RECEIVE'
-      ? 'Scan inbound pallet tag'
-      : operation === 'SHIP'
-        ? 'Scan pallet tag to ship'
-        : pendingMoveStage === 'PALLET'
-          ? 'Scan pallet tag to move'
-          : pendingMoveStage === 'COOLER'
-            ? 'Scan destination cooler placard'
-            : 'Scan destination lane placard';
-
-  const scannerPlaceholder = view === 'inventory' && operation === 'MOVE' && pendingMoveStage === 'COOLER'
-    ? 'Scan cooler placard'
-    : view === 'inventory' && operation === 'MOVE' && pendingMoveStage === 'LANE'
-      ? 'Scan lane placard'
-      : view === 'setup'
-        ? 'Scan location placard'
-        : 'Click here, then scan';
-
-  const formatLocation = (pallet: InventoryPallet) => pallet.locationType === 'RECEIVING'
-    ? 'Receiving'
-    : `Cooler ${pallet.coolerPlacard} / Lane ${pallet.lanePlacard} / Position ${pallet.position}`;
-
-  const inventoryReportSheets: InventoryReportSheet[] = [
-    { name: 'Filtered Pallets', rows: filteredPallets.map((pallet) => ({
-      'Pallet Tag': pallet.palletTag, Customer: pallet.customer || 'Unassigned', Location: formatLocation(pallet),
-      'Received At': pallet.receivedAt, 'Last Updated': pallet.updatedAt,
-    })) },
-    { name: 'Recent Activity', rows: inventory.recentEvents.map((event) => ({
-      Action: event.action, 'Pallet / Location': event.palletTag || event.toLocation || event.fromLocation || '',
-      Reference: event.referenceNumber || '', Time: event.scannedAt,
-    })) },
-  ];
-
-  const laneOccupancy = (laneCode: string) => inventory.pallets.filter((pallet) => pallet.lanePlacard === laneCode).length;
-  const receivingQueue = inventory.pallets.filter((pallet) => pallet.locationType === 'RECEIVING');
+  const coolers = inventory.locations.filter(location => location.locationType === 'COOLER' && Boolean(location.isActive));
+  const customers = Array.from(new Set([...WORK_ORDER_CUSTOMERS, ...inventory.customers,
+    ...inventory.pallets.map(pallet => pallet.customer?.trim()).filter((value): value is string => Boolean(value))]));
+  const availableCases = selectedPallet?.cases ?? (startingCasesValue.trim() ? Number(startingCasesValue) : null);
+  const casesToShip = Number(casesValue);
+  const remainingPreview = availableCases != null && Number.isInteger(availableCases) && Number.isInteger(casesToShip)
+    && casesToShip > 0 && casesToShip <= availableCases ? availableCases - casesToShip : null;
 
   return (
-    <div className="pallet-tracker-page">
+    <div className="pallet-tracker-page pallet-simple-page">
       <TitleBar showLegend={false} />
-      <div className="pallet-tracker-container">
-        <div className="pallet-tracker-header">
+      <main className="pallet-tracker-container pallet-simple-container">
+        <header className="pallet-tracker-header">
           <div>
-            <p className="wms-eyebrow">Warehouse Operations</p>
-            <h1>Pallet Inventory Control</h1>
-            <p>Live pallet positions, receiving queue, customer stock, and outbound activity</p>
+            <p className="wms-eyebrow">Inventory Control</p>
+            <h1>{operation === 'RECEIVE' ? 'Pallet Receiving' : 'Pallet Shipping'}</h1>
+            <p>{operation === 'RECEIVE' ? 'Receive customer pallets directly into a cooler.' : 'Ship whole or partial pallets by case quantity.'}</p>
           </div>
           <div className="pallet-tracker-header-actions">
-            <span className="wms-live-indicator"><span />Live{inventoryUpdatedAt ? ` · ${inventoryUpdatedAt.toLocaleTimeString()}` : ''}</span>
-            <button className="nav-btn" onClick={() => void loadInventory()}>Refresh</button>
-            <button className="nav-btn" onClick={() => exportInventoryWorkbook(`pallet-inventory-${new Date().toISOString().slice(0, 10)}.xlsx`, inventoryReportSheets)}><FileSpreadsheet size={16} /><Download size={15} />Export Excel</button>
-            <button className="nav-btn" onClick={() => printInventoryReport('Pallet Inventory Report', inventoryReportSheets)}><Printer size={16} />Print Report</button>
-            <button className="summary-btn" onClick={() => navigate('/inventory-pallet-history')}>History / Live Feed</button>
-            <button className="nav-btn" onClick={() => navigate('/home')}>Home</button>
-            <button className="logout-btn" onClick={logout}>Logout</button>
+            <button className="summary-btn" disabled={loading} onClick={() => navigate('/pallet-tracker')}>Pallet Scanning</button>
+            <button className="nav-btn" disabled={loading} onClick={() => navigate(operation === 'RECEIVE' ? '/pallet-receiving-history' : '/pallet-shipping-history')}>
+              {operation === 'RECEIVE' ? 'Receiving History' : 'Shipping History'}
+            </button>
+            <button className="nav-btn" disabled={loading} onClick={() => navigate(operation === 'RECEIVE' ? '/pallet-shipping' : '/pallet-receiving')}>
+              {operation === 'RECEIVE' ? 'Shipping' : 'Receiving'}
+            </button>
+            <button className="nav-btn" disabled={loading} onClick={() => navigate('/inventory-pallet-history')}>Inventory Tracking</button>
+            <button className="nav-btn" disabled={loading} onClick={() => navigate('/home')}>Home</button>
+            <button className="logout-btn" disabled={loading} onClick={logout}>Logout</button>
           </div>
-        </div>
-
-        <div className="pallet-tracker-tabs" role="tablist" aria-label="Pallet inventory views">
-          <button type="button" className={view === 'inventory' ? 'active' : ''} onClick={() => setView('inventory')}>Inventory</button>
-          <button type="button" className={view === 'setup' ? 'active' : ''} onClick={() => setView('setup')}>Location Setup</button>
-        </div>
-
-        {view === 'inventory' ? (
-          <>
-            <div className="pallet-inventory-metrics">
-              <div><span>In Building</span><strong>{inventory.pallets.length}</strong></div>
-              <div><span>Receiving</span><strong>{receivingPalletCount}</strong></div>
-              <div><span>In Coolers</span><strong>{coolerPalletCount}</strong></div>
-              <div><span>Configured Lanes</span><strong>{activeLanes.length}</strong></div>
+        </header>
+        <section className="scanner-box location-scanner-box">
+          {operation === 'RECEIVE' && (
+            <div className="pallet-scan-fields">
+              <label className="field-group">Customer
+                <select value={customer} onChange={event => setCustomer(event.target.value)} disabled={loading}>
+                  <option value="">Select customer...</option>
+                  {customers.map(name => <option key={name} value={name}>{name}</option>)}
+                </select>
+              </label>
+              <label className="field-group">Cooler
+                <select value={cooler} onChange={event => setCooler(event.target.value)} disabled={loading}>
+                  <option value="">Select cooler...</option>
+                  {coolers.map(location => <option key={location.placardCode} value={location.placardCode}>Cooler {location.placardCode}</option>)}
+                </select>
+              </label>
+              <label className="field-group">Cases on this pallet
+                <input ref={casesInputRef} type="number" min="1" max={MAX_PALLET_CASES} step="1" value={casesValue}
+                  onChange={event => { setCasesCommitted(false); setCasesValue(event.target.value); }}
+                  onBlur={() => { if (casesValue.trim()) commitReceivingCases(); }}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      if (commitReceivingCases()) scanInputRef.current?.focus();
+                    }
+                  }}
+                  disabled={loading} placeholder="Enter cases, then press Enter" />
+              </label>
             </div>
-
-            <div className="wms-dashboard-grid">
-            <div className="wms-floor-column">
-            <section className="wms-floor-board" aria-label="Warehouse storage locations">
-              <div className="pallet-section-heading">
-                <div><h2>Cooler Storage Map</h2><span>10 numbered positions per lane · occupied positions show the pallet tag</span></div>
-                <button type="button" className="text-action" onClick={() => setView('setup')}>Manage locations</button>
-              </div>
-              {!activeCoolers.length ? (
-                <div className="wms-map-empty"><strong>No cooler locations configured</strong><span>Add cooler and lane placards in Location Setup to see storage occupancy here.</span></div>
-              ) : (
-                <div className="wms-cooler-grid">
-                  {activeCoolers.map((cooler) => {
-                    const coolerLanes = activeLanes.filter((lane) => lane.coolerPlacard === cooler.placardCode);
-                    const coolerPallets = inventory.pallets.filter((pallet) => pallet.coolerPlacard === cooler.placardCode);
-                    return (
-                      <section className="wms-cooler" key={cooler.placardCode}>
-                        <header><strong>Cooler {cooler.placardCode}</strong><span>{coolerPallets.length} pallets</span></header>
-                        {!coolerLanes.length ? <div className="wms-map-empty">No lanes configured</div> : (
-                          <div className="wms-lane-list">
-                            {coolerLanes.map((lane) => {
-                              const lanePallets = inventory.pallets.filter((pallet) => pallet.lanePlacard === lane.placardCode);
-                              const palletAtPosition = new Map(lanePallets.map((pallet) => [Number(pallet.position), pallet]));
-                              return (
-                                <div className="wms-lane" key={lane.placardCode}>
-                                  <div className="wms-lane-heading"><strong>Lane {lane.placardCode}</strong><span>{lanePallets.length}/10</span></div>
-                                  <div className="wms-lane-slots">
-                                    {Array.from({ length: 10 }, (_, index) => {
-                                      const position = index + 1;
-                                      const pallet = palletAtPosition.get(position);
-                                      return (
-                                        <div className={`wms-slot ${pallet ? 'is-occupied' : ''}`} key={position} title={pallet ? `${pallet.palletTag} · ${pallet.customer || 'Unassigned'}` : `Position ${position} · Open`}>
-                                          <span>{position}</span>
-                                          <strong>{pallet?.palletTag || 'Open'}</strong>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </section>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            <section className="wms-receiving-queue">
-              <div className="pallet-section-heading">
-                <div><h2>Receiving / Putaway Queue</h2><span>{receivingQueue.length} pallets need a cooler lane position</span></div>
-                <button type="button" className="wms-action-button" onClick={() => setOperation('MOVE')} disabled={!receivingQueue.length}>Start Putaway</button>
-              </div>
-              {receivingQueue.length ? (
-                <div className="pallet-table-wrap">
-                  <table className="pallet-inventory-table">
-                    <thead><tr><th>Pallet Tag</th><th>Customer</th><th>Received</th><th>Next Step</th></tr></thead>
-                    <tbody>{receivingQueue.map((pallet) => (
-                      <tr key={pallet.palletTag}>
-                        <td className="pallet-tag-cell">{pallet.palletTag}</td>
-                        <td>{pallet.customer || 'Unassigned'}</td>
-                        <td>{new Date(pallet.receivedAt).toLocaleString()}</td>
-                        <td><span className="wms-status-pill">Awaiting putaway</span></td>
-                      </tr>
-                    ))}</tbody>
-                  </table>
-                </div>
-              ) : <div className="wms-queue-clear">Receiving queue is clear.</div>}
-            </section>
-
-            </div>
-            <div className="wms-operations-column">
-            <div className="pallet-operation-switch" role="group" aria-label="Pallet operation">
-              <button type="button" className={operation === 'RECEIVE' ? 'active receive' : ''} onClick={() => { setOperation('RECEIVE'); cancelMove(); }}>Receive</button>
-              <button type="button" className={operation === 'MOVE' ? 'active move' : ''} onClick={() => setOperation('MOVE')}>Move to Cooler</button>
-              <button type="button" className={operation === 'SHIP' ? 'active ship' : ''} onClick={() => { setOperation('SHIP'); cancelMove(); }}>Ship</button>
-            </div>
-
-            <div className="scanner-box location-scanner-box">
-              {operation === 'RECEIVE' && (
-                <label className="field-group">
-                  Customer
-                  <select
-                    value={receiveCustomer}
-                    onChange={(event) => setReceiveCustomer(event.target.value)}
-                    disabled={loading}
-                  >
-                    <option value="">Select customer...</option>
-                    {WORK_ORDER_CUSTOMERS.map((customer) => <option key={customer} value={customer}>{customer}</option>)}
-                  </select>
+          )}
+          <label className="field-group" htmlFor="pallet-scan-input">Pallet barcode
+            <input id="pallet-scan-input" ref={scanInputRef} value={scanValue} autoComplete="off"
+              onChange={event => { attemptedScanRef.current = ''; setScanValue(event.target.value); }}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  if (operation === 'RECEIVE' && customer && cooler && scanValue.trim() && !casesValue.trim()) {
+                    setStatus(`Pallet ${scanValue.trim()} scanned. Enter its cases and press Enter to receive automatically.`);
+                    casesInputRef.current?.focus();
+                  } else {
+                    void submitBarcode(scanValue);
+                  }
+                }
+              }}
+              placeholder="Scan or enter pallet barcode" disabled={loading} />
+          </label>
+          <div className="scanner-preferences">
+            {operation === 'SHIP' && <label className="auto-submit-row"><input type="checkbox" checked={autoSubmitEnabled} onChange={event => setAutoSubmitEnabled(event.target.checked)} />Auto-submit barcode scans</label>}
+            <label className="auto-submit-row"><input type="checkbox" checked={soundEnabled} onChange={event => setSoundEnabled(event.target.checked)} />Scan feedback sound</label>
+          </div>
+          {operation === 'RECEIVE' && <p className="field-hint">Receiving saves automatically. Enter each pallet's cases and press Enter, then scan its barcode. You can also scan first and enter its cases afterward.</p>}
+          <div className="scanner-actions">
+            <button className="scan-submit-btn" disabled={loading || !scanValue.trim()} onClick={() => void submitBarcode(scanValue)}>
+              {loading ? 'Working...' : operation === 'RECEIVE' ? 'Receive pallet' : 'Select pallet'}
+            </button>
+          </div>
+          {operation === 'SHIP' && selectedPallet && (
+            <div className="pallet-shipment-panel">
+              <h2>Pallet {selectedPallet.palletTag}</h2>
+              <p><strong>Customer:</strong> {inventoryCustomer(selectedPallet.customer)}</p>
+              <p><strong>Location:</strong> {palletCooler(selectedPallet)}</p>
+              <p><strong>Available cases:</strong> {selectedPallet.cases ?? 'Cases not recorded'}</p>
+              {selectedPallet.cases == null && (
+                <label className="field-group">Current cases on this older pallet
+                  <input type="number" min="1" max={MAX_PALLET_CASES} step="1" value={startingCasesValue} onChange={event => setStartingCasesValue(event.target.value)} disabled={loading} />
+                  <span className="field-hint">Count the cases first. This count is saved in history with the shipment.</span>
                 </label>
               )}
-              {operation === 'SHIP' && (
-                <label className="field-group">
-                  Sales order or pick ticket
-                  <input value={referenceNumber} onChange={(event) => setReferenceNumber(event.target.value)} placeholder="Enter shipment reference" />
+              <div className="pallet-scan-fields">
+                <label className="field-group">Cases to ship
+                  <input ref={casesInputRef} type="number" min="1" max={availableCases ?? MAX_PALLET_CASES} step="1"
+                    value={casesValue} onChange={event => setCasesValue(event.target.value)} disabled={loading} />
                 </label>
-              )}
-              <label htmlFor="pallet-scan-input">{scannerLabel}</label>
-              <input
-                id="pallet-scan-input"
-                ref={scanInputRef}
-                value={scanValue}
-                onChange={(event) => setScanValue(event.target.value)}
-                onKeyDown={handleScanKeyDown}
-                placeholder={scannerPlaceholder}
-                autoComplete="off"
-                autoFocus
-                disabled={loading}
-              />
-              <div className="scanner-preferences">
-                <label className="auto-submit-row">
-                  <input type="checkbox" checked={autoSubmitEnabled} onChange={(event) => setAutoSubmitEnabled(event.target.checked)} />
-                  Auto-submit scans
+                <label className="field-group">Sales order or pick ticket
+                  <input value={referenceNumber} onChange={event => setReferenceNumber(event.target.value)} disabled={loading} placeholder="Required shipment reference" />
                 </label>
-                <label className="auto-submit-row">
-                  <input type="checkbox" checked={soundEnabled} onChange={(event) => setSoundEnabled(event.target.checked)} />
-                  Scan feedback sound
-                </label>
-                {operation === 'MOVE' && pendingMoveStage !== 'PALLET' && (
-                  <button type="button" className="text-action" onClick={cancelMove}>Cancel move</button>
-                )}
               </div>
+              {remainingPreview != null && <p className="pallet-remaining-preview">{remainingPreview} cases will remain on this pallet.</p>}
               <div className="scanner-actions">
-                <button className="scan-submit-btn" disabled={loading || !scanValue.trim()} onClick={() => void submitOperationScan(scanValue)}>
-                  {loading ? 'Saving...' : 'Submit Scan'}
-                </button>
-                <span className="status-message" role="status" aria-live="polite">{statusMessage}</span>
+                <button className="scan-submit-btn" disabled={loading || !casesValue.trim() || !referenceNumber.trim()} onClick={() => void shipCases()}>Confirm shipment</button>
+                <button className="nav-btn" disabled={loading} onClick={() => { setSelectedPallet(null); setCasesValue(''); setStartingCasesValue(''); }}>Clear pallet</button>
               </div>
-              {errorMessage && <div className="error-message" role="alert">{errorMessage}</div>}
             </div>
-
-            <section className="pallet-inventory-section">
-              <div className="pallet-section-heading">
-                <div><h2>Current Pallet Locations</h2><span>{filteredPallets.length} pallets shown</span></div>
-                <div className="inventory-filters">
-                  <select aria-label="Filter inventory by customer" value={customerFilter} onChange={(event) => setCustomerFilter(event.target.value)}>
-                    <option value="">All customers</option>
-                    {WORK_ORDER_CUSTOMERS.map((customer) => <option key={customer} value={customer}>{customer}</option>)}
-                    {customerInventory.some(([customer]) => customer === 'Unassigned') && <option value="Unassigned">Unassigned</option>}
-                    {customerInventory.filter(([customer]) => customer !== 'Unassigned' && !WORK_ORDER_CUSTOMERS.includes(customer)).map(([customer]) => <option key={customer} value={customer}>{customer}</option>)}
-                  </select>
-                  <input aria-label="Search pallet inventory" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tag or location" />
-                </div>
-              </div>
-              <div className="customer-live-feed">
-                {customerInventory.filter(([customer]) => !customerFilter || customer === customerFilter).map(([customer, pallets]) => (
-                  <button type="button" className="customer-feed-row" key={customer} onClick={() => setCustomerFilter(customerFilter === customer ? '' : customer)}>
-                    <span className="customer-feed-name">{customer}</span>
-                    <span>{pallets.length} pallets</span>
-                    <span>{pallets.filter((pallet) => pallet.locationType === 'RECEIVING').length} receiving</span>
-                    <span>{pallets.filter((pallet) => pallet.locationType === 'COOLER').length} in coolers</span>
-                  </button>
-                ))}
-                {!customerInventory.length && <div className="pallet-empty-cell">No customer inventory recorded yet.</div>}
-              </div>
-              <div className="pallet-table-wrap">
-                <table className="pallet-inventory-table">
-                  <thead><tr><th>Pallet Tag</th><th>Customer</th><th>Current Location</th><th>Received</th><th>Last Updated</th></tr></thead>
-                  <tbody>
-                    {filteredPallets.map((pallet) => (
-                      <tr key={pallet.palletTag}>
-                        <td className="pallet-tag-cell">{pallet.palletTag}</td>
-                        <td>{pallet.customer || 'Unassigned'}</td>
-                        <td>{formatLocation(pallet)}</td>
-                        <td>{new Date(pallet.receivedAt).toLocaleString()}</td>
-                        <td>{new Date(pallet.updatedAt).toLocaleString()}</td>
-                      </tr>
-                    ))}
-                    {!filteredPallets.length && <tr><td colSpan={5} className="pallet-empty-cell">No pallets match this search.</td></tr>}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-            <section className="recent-panel wms-activity-panel">
-              <div className="recent-panel-header"><div><h3>Recent Inventory Activity</h3><div className="recent-subtitle">Latest receiving, moves, shipments, and placard changes</div></div></div>
-              {inventory.recentEvents.length ? (
-                <div className="pallet-table-wrap">
-                  <table className="pallet-inventory-table">
-                    <thead><tr><th>Action</th><th>Pallet / Location</th><th>Reference</th><th>Time</th></tr></thead>
-                    <tbody>{inventory.recentEvents.map((event) => (
-                      <tr key={event.id}>
-                        <td><span className={`inventory-event-pill ${event.action.toLowerCase()}`}>{event.action.replace('_', ' ')}</span></td>
-                        <td>{event.palletTag || event.toLocation || event.fromLocation || '--'}</td>
-                        <td>{event.referenceNumber || '--'}</td>
-                        <td>{new Date(event.scannedAt).toLocaleTimeString()}</td>
-                      </tr>
-                    ))}</tbody>
-                  </table>
-                </div>
-              ) : <div className="no-data">No inventory activity recorded yet.</div>}
-            </section>
-            </div>
-            </div>
-          </>
-        ) : (
-          <>
-            <section className="location-setup-panel">
-              <div className="pallet-section-heading"><div><h2>Location Placards</h2><span>Register physical cooler and lane barcode labels</span></div></div>
-              <div className="location-setup-controls">
-                <label className="field-group">
-                  Setup action
-                  <select value={locationAction} onChange={(event) => setLocationAction(event.target.value as 'ADD' | 'REMOVE')}>
-                    <option value="ADD">Add placard</option>
-                    <option value="REMOVE">Remove placard</option>
-                  </select>
-                </label>
-                {locationAction === 'ADD' && <>
-                  <label className="field-group">
-                    Location type
-                    <select value={locationType} onChange={(event) => setLocationType(event.target.value as LocationType)}>
-                      <option value="COOLER">Cooler</option>
-                      <option value="LANE">Lane</option>
-                    </select>
-                  </label>
-                  {locationType === 'LANE' && <label className="field-group">
-                    Parent cooler
-                    <select value={parentCooler} onChange={(event) => setParentCooler(event.target.value)}>
-                      <option value="">Select cooler</option>
-                      {activeCoolers.map((cooler) => <option key={cooler.placardCode} value={cooler.placardCode}>{cooler.placardCode}</option>)}
-                    </select>
-                  </label>}
-                </>}
-              </div>
-              <div className="scanner-box location-scanner-box">
-                <label htmlFor="location-placard-input">{scannerLabel}</label>
-                <input
-                  id="location-placard-input"
-                  ref={scanInputRef}
-                  value={scanValue}
-                  onChange={(event) => setScanValue(event.target.value)}
-                  onKeyDown={handleScanKeyDown}
-                  placeholder="Scan location placard"
-                  autoComplete="off"
-                  autoFocus
-                  disabled={loading || (locationAction === 'ADD' && locationType === 'LANE' && !parentCooler)}
-                />
-                <div className="scanner-actions">
-                  <button className="scan-submit-btn" disabled={loading || !scanValue.trim() || (locationAction === 'ADD' && locationType === 'LANE' && !parentCooler)} onClick={() => void submitOperationScan(scanValue)}>
-                    {loading ? 'Saving...' : locationAction === 'ADD' ? 'Add Placard' : 'Remove Placard'}
-                  </button>
-                  <span className="status-message" role="status" aria-live="polite">{statusMessage}</span>
-                </div>
-                {errorMessage && <div className="error-message" role="alert">{errorMessage}</div>}
-              </div>
-              <div className="configured-location-list">
-                {!activeCoolers.length && <div className="pallet-empty-cell">No cooler placards configured yet.</div>}
-                {activeCoolers.map((cooler) => {
-                  const lanes = activeLanes.filter((lane) => lane.coolerPlacard === cooler.placardCode);
-                  return (
-                    <div className="configured-cooler" key={cooler.placardCode}>
-                      <div><strong>Cooler {cooler.placardCode}</strong><span>{lanes.length} lanes</span></div>
-                      {lanes.length ? <div className="configured-lanes">{lanes.map((lane) => (
-                        <div className="configured-lane" key={lane.placardCode}>
-                          <span>Lane {lane.placardCode}</span>
-                          <span>{laneOccupancy(lane.placardCode)} / 10 occupied</span>
-                        </div>
-                      ))}</div> : <span className="no-lanes">No lanes configured</span>}
-                    </div>
-                  );
-                })}
-              </div>
-              {locationAction === 'REMOVE' && <p className="location-removal-note">Occupied locations cannot be removed. Remove a cooler's active lanes before removing the cooler.</p>}
-            </section>
-          </>
+          )}
+          <p className="status-message" role="status" aria-live="polite">{status}</p>
+          {error && <div className="error-message" role="alert">{error}<button className="nav-btn" disabled={loading} onClick={() => { void loadInventory().then(() => setError('')).catch(error => setError(errorText(error))); }}>Refresh inventory</button></div>}
+        </section>
+        {operation === 'RECEIVE' && (
+          <details className="pallet-cooler-setup">
+            <summary>Add a cooler</summary>
+            <p>Register a cooler barcode or number. Lanes and positions are not required.</p>
+            <form onSubmit={event => void addCooler(event)} className="pallet-cooler-form">
+              <label className="field-group">New cooler barcode or number<input value={newCooler} onChange={event => setNewCooler(event.target.value)} disabled={loading} /></label>
+              <button className="nav-btn" disabled={loading || !newCooler.trim()}>Add cooler</button>
+            </form>
+          </details>
         )}
-
-      </div>
+      </main>
     </div>
   );
 };

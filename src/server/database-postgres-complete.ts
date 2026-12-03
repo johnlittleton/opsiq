@@ -21,6 +21,8 @@ import { DEFAULT_KIOSK_EMPLOYEES, VALID_KIOSK_DEPARTMENTS } from './kiosk-employ
 import { FacService, createPostgresFacStorage } from './facService';
 import { DockRequestService, postgresDockRequestStorage } from './dockRequests';
 import type { DockRequestAppointment } from '../shared/dockRequests';
+import { DEFAULT_INVENTORY_COOLERS, inventoryCustomer, palletStorageLocation, requirePalletCases, type InventoryPallet, type PalletLocationInventory,
+  type PalletInventoryHistory, type ReceivePalletInput, type ShipPalletInput, type PalletShipment } from '../shared/palletInventory';
 
 // Helper to get local time as ISO string (without UTC conversion)
 function getLocalISOString(date: Date = new Date()): string {
@@ -507,6 +509,7 @@ export class DatabaseService implements IDatabaseService {
         CREATE TABLE IF NOT EXISTS pallet_tracker_inventory (
           pallet_tag TEXT PRIMARY KEY,
           customer TEXT,
+          cases INTEGER CHECK (cases > 0),
           location_type TEXT NOT NULL CHECK (location_type IN ('RECEIVING', 'COOLER')),
           cooler_placard TEXT,
           lane_placard TEXT,
@@ -526,6 +529,8 @@ export class DatabaseService implements IDatabaseService {
           action TEXT NOT NULL,
           pallet_tag TEXT,
           customer TEXT,
+          cases INTEGER CHECK (cases > 0),
+          remaining_cases INTEGER CHECK (remaining_cases >= 0),
           from_location TEXT,
           to_location TEXT,
           reference_number TEXT,
@@ -535,6 +540,9 @@ export class DatabaseService implements IDatabaseService {
 
         ALTER TABLE pallet_tracker_inventory ADD COLUMN IF NOT EXISTS customer TEXT;
         ALTER TABLE pallet_tracker_location_events ADD COLUMN IF NOT EXISTS customer TEXT;
+        ALTER TABLE pallet_tracker_inventory ADD COLUMN IF NOT EXISTS cases INTEGER CHECK (cases > 0);
+        ALTER TABLE pallet_tracker_location_events ADD COLUMN IF NOT EXISTS cases INTEGER CHECK (cases > 0);
+        ALTER TABLE pallet_tracker_location_events ADD COLUMN IF NOT EXISTS remaining_cases INTEGER CHECK (remaining_cases >= 0);
 
         CREATE TABLE IF NOT EXISTS pallet_tracker_migrations (
           migration_key TEXT PRIMARY KEY,
@@ -1073,6 +1081,12 @@ export class DatabaseService implements IDatabaseService {
         WHERE closed_at IS NOT NULL
           AND (load_start_time IS NULL OR load_end_time IS NULL OR total_minutes IS NULL);
       `);
+
+      await client.query(`
+        INSERT INTO pallet_tracker_locations (placard_code, location_type, is_active, created_at, updated_at)
+        SELECT code, 'COOLER', true, NOW(), NOW() FROM unnest($1::text[]) AS coolers(code)
+        ON CONFLICT (placard_code) DO NOTHING
+      `, [DEFAULT_INVENTORY_COOLERS]);
 
       // Seed dock doors if empty
       const doorCount = await client.query('SELECT COUNT(*) as count FROM dock_doors');
@@ -5711,7 +5725,7 @@ export class DatabaseService implements IDatabaseService {
     return this.toCamelCase(result.rows);
   }
 
-  async getPalletLocationInventory(): Promise<any> {
+  async getPalletLocationInventory(): Promise<PalletLocationInventory> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -5765,39 +5779,56 @@ export class DatabaseService implements IDatabaseService {
     };
   }
 
-  async getPalletLocationHistory(searchValue?: string): Promise<any> {
+  async getPalletLocationHistory(searchValue?: string, customerValue?: string): Promise<PalletInventoryHistory> {
     const inventory = await this.getPalletLocationInventory();
     const search = String(searchValue || '').trim();
+    const customer = String(customerValue || '').trim();
     const pattern = `%${search}%`;
     const events = await this.pool.query(`
       SELECT * FROM pallet_tracker_location_events
-      WHERE $1 = '' OR pallet_tag ILIKE $2 OR customer ILIKE $2 OR action ILIKE $2 OR from_location ILIKE $2
-        OR to_location ILIKE $2 OR reference_number ILIKE $2 OR scanned_by ILIKE $2
+      WHERE ($3 = '' OR COALESCE(NULLIF(TRIM(customer), ''), 'Unassigned') = $3)
+        AND ($1 = '' OR pallet_tag ILIKE $2 OR customer ILIKE $2 OR action ILIKE $2 OR from_location ILIKE $2
+        OR to_location ILIKE $2 OR reference_number ILIKE $2 OR scanned_by ILIKE $2)
       ORDER BY id DESC
-    `, [search, pattern]);
-    return { ...inventory, events: this.toCamelCase(events.rows) };
+    `, [search, pattern, customer]);
+    const historicalCustomers = await this.pool.query<{ customer: string | null }>(
+      'SELECT DISTINCT customer FROM pallet_tracker_location_events WHERE pallet_tag IS NOT NULL');
+    const customers = Array.from(new Set([...inventory.pallets, ...historicalCustomers.rows].map(row => inventoryCustomer(row.customer))))
+      .sort((first, second) => first.localeCompare(second));
+    return {
+      ...inventory, events: this.toCamelCase(events.rows), customers,
+      pallets: inventory.pallets.filter(pallet => !customer || inventoryCustomer(pallet.customer) === customer),
+      recentEvents: inventory.recentEvents.filter(event => !customer || inventoryCustomer(event.customer) === customer),
+    };
   }
 
-  async receivePalletIntoReceiving(payload: { palletTag: string; customer: string; scannedBy: string }): Promise<any> {
+  async receivePalletIntoReceiving(payload: ReceivePalletInput): Promise<InventoryPallet> {
     const palletTag = String(payload.palletTag || '').trim();
     const customer = String(payload.customer || '').trim();
     const scannedBy = String(payload.scannedBy || '').trim() || 'Unknown';
+    const coolerPlacard = String(payload.coolerPlacard || '').trim();
+    const cases = requirePalletCases(payload.cases);
     if (!palletTag) throw new Error('Pallet tag is required');
     if (!customer) throw new Error('Customer is required when receiving a pallet');
+    if (!coolerPlacard) throw new Error('Cooler is required when receiving a pallet');
     const client = await this.pool.connect();
     const now = getLocalISOString();
     try {
       await client.query('BEGIN');
-      const existing = await client.query('SELECT pallet_tag FROM pallet_tracker_inventory WHERE pallet_tag = $1 FOR UPDATE', [palletTag]);
-      if (existing.rows.length) throw new Error(`Pallet ${palletTag} is already in inventory`);
+      const cooler = await client.query(`
+        SELECT placard_code FROM pallet_tracker_locations
+        WHERE placard_code = $1 AND location_type = 'COOLER' AND is_active = true FOR SHARE
+      `, [coolerPlacard]);
+      if (!cooler.rows.length) throw new Error(`Cooler ${coolerPlacard} is not configured`);
       const result = await client.query(`
-        INSERT INTO pallet_tracker_inventory (pallet_tag, customer, location_type, received_at, updated_at)
-        VALUES ($1, $2, 'RECEIVING', $3, $3) RETURNING *
-      `, [palletTag, customer, now]);
+        INSERT INTO pallet_tracker_inventory (pallet_tag, customer, cases, location_type, cooler_placard, received_at, updated_at)
+        VALUES ($1, $2, $3, 'COOLER', $4, $5, $5) ON CONFLICT (pallet_tag) DO NOTHING RETURNING *
+      `, [palletTag, customer, cases, coolerPlacard, now]);
+      if (!result.rows.length) throw new Error(`Pallet ${palletTag} is already in inventory`);
       await client.query(`
-        INSERT INTO pallet_tracker_location_events (action, pallet_tag, customer, to_location, scanned_by, scanned_at)
-        VALUES ('RECEIVED', $1, $2, 'RECEIVING', $3, $4)
-      `, [palletTag, customer, scannedBy, now]);
+        INSERT INTO pallet_tracker_location_events (action, pallet_tag, customer, cases, remaining_cases, to_location, scanned_by, scanned_at)
+        VALUES ('RECEIVED', $1, $2, $3, $3, $4, $5, $6)
+      `, [palletTag, customer, cases, coolerPlacard, scannedBy, now]);
       await client.query('COMMIT');
       return this.toCamelCase(result.rows[0]);
     } catch (error) {
@@ -5864,28 +5895,47 @@ export class DatabaseService implements IDatabaseService {
     }
   }
 
-  async shipPalletFromInventory(payload: { palletTag: string; referenceNumber: string; scannedBy: string }): Promise<any> {
+  async shipPalletFromInventory(payload: ShipPalletInput): Promise<PalletShipment> {
     const palletTag = String(payload.palletTag || '').trim();
     const referenceNumber = String(payload.referenceNumber || '').trim();
     const scannedBy = String(payload.scannedBy || '').trim() || 'Unknown';
+    const cases = requirePalletCases(payload.cases, 'Cases to ship');
+    const startingCases = payload.startingCases === undefined ? undefined : requirePalletCases(payload.startingCases, 'Current pallet cases');
     if (!palletTag || !referenceNumber) throw new Error('Pallet tag and sales order or pick ticket are required');
     const client = await this.pool.connect();
     const now = getLocalISOString();
     try {
       await client.query('BEGIN');
-      const palletResult = await client.query('SELECT * FROM pallet_tracker_inventory WHERE pallet_tag = $1 FOR UPDATE', [palletTag]);
+      const palletResult = await client.query<{
+        pallet_tag: string; customer: string | null; cases: number | null; location_type: InventoryPallet['locationType'];
+        cooler_placard: string | null; lane_placard: string | null; position: number | null; received_at: string; updated_at: string;
+      }>('SELECT * FROM pallet_tracker_inventory WHERE pallet_tag = $1 FOR UPDATE', [palletTag]);
       const pallet = palletResult.rows[0];
       if (!pallet) throw new Error(`Pallet ${palletTag} is not in inventory`);
-      const fromLocation = pallet.location_type === 'RECEIVING'
-        ? 'RECEIVING'
-        : `${pallet.cooler_placard}/${pallet.lane_placard}/${pallet.position}`;
-      await client.query('DELETE FROM pallet_tracker_inventory WHERE pallet_tag = $1', [palletTag]);
+      if (pallet.cases != null && startingCases !== undefined) throw new Error('This pallet already has a case count. Refresh and scan it again.');
+      if (pallet.cases == null && startingCases === undefined) throw new Error('Current pallet case count is not recorded. Enter it before shipping.');
+      const availableCases = requirePalletCases(pallet.cases ?? startingCases, 'Current pallet cases');
+      if (cases > availableCases) throw new Error(`Only ${availableCases} cases are available on pallet ${palletTag}`);
+      const remainingCases = availableCases - cases;
+      const fromLocation = palletStorageLocation(this.toCamelCase(pallet));
+      if (pallet.cases == null) {
+        await client.query(`
+          INSERT INTO pallet_tracker_location_events (action, pallet_tag, customer, cases, remaining_cases, to_location, scanned_by, scanned_at)
+          VALUES ('COUNTED', $1, $2, $3, $3, $4, $5, $6)
+        `, [palletTag, pallet.customer, availableCases, fromLocation, scannedBy, now]);
+      }
+      if (remainingCases === 0) {
+        await client.query('DELETE FROM pallet_tracker_inventory WHERE pallet_tag = $1', [palletTag]);
+      } else {
+        await client.query('UPDATE pallet_tracker_inventory SET cases = $1, updated_at = $2 WHERE pallet_tag = $3',
+          [remainingCases, now, palletTag]);
+      }
       await client.query(`
-        INSERT INTO pallet_tracker_location_events (action, pallet_tag, customer, from_location, reference_number, scanned_by, scanned_at)
-        VALUES ('SHIPPED', $1, $2, $3, $4, $5, $6)
-      `, [palletTag, pallet.customer, fromLocation, referenceNumber, scannedBy, now]);
+        INSERT INTO pallet_tracker_location_events (action, pallet_tag, customer, cases, remaining_cases, from_location, reference_number, scanned_by, scanned_at)
+        VALUES ('SHIPPED', $1, $2, $3, $4, $5, $6, $7, $8)
+      `, [palletTag, pallet.customer, cases, remainingCases, fromLocation, referenceNumber, scannedBy, now]);
       await client.query('COMMIT');
-      return { palletTag, customer: pallet.customer, fromLocation, referenceNumber, scannedBy, scannedAt: now };
+      return { palletTag, customer: pallet.customer, cases, remainingCases, fromLocation, referenceNumber, scannedBy, scannedAt: now };
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;

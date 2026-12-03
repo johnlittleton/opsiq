@@ -9,6 +9,7 @@ import { DockRequestThread, useDockRequests } from '../renderer/components/DockR
 import { useAppStore } from '../renderer/store';
 import { apiClient } from '../renderer/services/api';
 import { DockCheckin } from '../shared/types';
+import { isActiveDockRequest } from '../shared/dockRequests';
 import './DockBoardPage.css';
 
 interface DockVerificationForm {
@@ -303,17 +304,17 @@ export const DockBoardPage: React.FC = () => {
                 onOpenForm={door.checkin ? () => void handleOpenForm(door.checkin) : undefined}
                 hasFormOnFile={Boolean(door.checkin && formStatuses[Number(door.checkin.id)])}
               />
-              {dockRequests.requests.some(request => request.doorId === door.doorNumber && request.status !== 'closed') && (
+              {dockRequests.requests.some(request => request.doorId === door.doorNumber && isActiveDockRequest(request)) && (
                 <button
                   type="button"
                   className="dock-board-page__request-cloud"
                   onClick={() => {
-                    const request = dockRequests.requests.find(item => item.doorId === door.doorNumber && item.status !== 'closed');
+                    const request = dockRequests.requests.find(item => item.doorId === door.doorNumber && isActiveDockRequest(item));
                     if (request) { setRequestDoor(door.doorNumber); setSelectedRequest(request.id); }
                   }}
                   aria-label={`View dock requests for door ${door.doorNumber}`}
                 >
-                  {dockRequests.requests.filter(request => request.doorId === door.doorNumber && request.status !== 'closed').length} request
+                  {dockRequests.requests.filter(request => request.doorId === door.doorNumber && isActiveDockRequest(request)).length} request
                 </button>
               )}
             </div>

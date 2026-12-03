@@ -1117,6 +1117,7 @@ const requireRole = async (req: express.Request, res: express.Response, roles: S
 
 app.use('/api/dock-requests', createDockRequestRouter(
   db.getDockRequestService(), getAuthorizedUser, appointment => io.emit('appointment:created', appointment),
+  appointment => io.emit('appointment:updated', appointment),
 ));
 
 const buildKioskFallbackReply = (message: string, employeeName?: string): string => {
@@ -4089,7 +4090,7 @@ app.get('/api/production/pallet-tracker/location-inventory', async (_req, res) =
 
 app.get('/api/production/pallet-tracker/location-history', async (req, res) => {
   try {
-    res.json(await db.getPalletLocationHistory(String(req.query.search || '')));
+    res.json(await db.getPalletLocationHistory(String(req.query.search || ''), String(req.query.customer || '')));
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to load pallet transaction history' });
   }
@@ -4100,6 +4101,8 @@ app.post('/api/production/pallet-tracker/receive', async (req, res) => {
     const pallet = await db.receivePalletIntoReceiving({
       palletTag: req.body?.palletTag,
       customer: req.body?.customer,
+      coolerPlacard: req.body?.coolerPlacard,
+      cases: req.body?.cases,
       scannedBy: req.body?.scannedBy,
     });
     io.emit('pallet-tracker:inventory-updated', { action: 'RECEIVED', pallet });
@@ -4130,6 +4133,8 @@ app.post('/api/production/pallet-tracker/ship', async (req, res) => {
   try {
     const shipment = await db.shipPalletFromInventory({
       palletTag: req.body?.palletTag,
+      cases: req.body?.cases,
+      startingCases: req.body?.startingCases,
       referenceNumber: req.body?.referenceNumber,
       scannedBy: req.body?.scannedBy,
     });
@@ -4137,7 +4142,7 @@ app.post('/api/production/pallet-tracker/ship', async (req, res) => {
     res.json(shipment);
   } catch (error: any) {
     const message = String(error?.message || 'Failed to ship pallet');
-    res.status(message.includes('required') ? 400 : 409).json({ error: message });
+    res.status(message.includes('required') || message.includes('whole number') ? 400 : 409).json({ error: message });
   }
 });
 
