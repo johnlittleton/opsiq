@@ -234,13 +234,17 @@ export default function ContainerForecast({ historyMode = false }: { historyMode
   const downloadDocument = async (record: ContainerForecastRecord, type: 'tir' | 'delivery-order') => {
     try {
       const response = await fetch(`${API_BASE}/api/dispatch/container-forecasts/${record.id}/documents/${type}`, { headers });
-      if (!response.ok) throw new Error('Unable to download container document.');
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(result?.error || `Unable to download container document (${response.status}).`);
+      }
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement('a');
       link.href = url;
-      link.download = type === 'tir' ? 'TIR-document' : 'delivery-order';
+      const savedName = type === 'tir' ? record.tirDocumentFile : record.deliveryOrderFile;
+      link.download = savedName?.replace(/^\d+-(tir|delivery-order)-\d+-[a-z0-9]+-/i, '') || (type === 'tir' ? 'TIR-document' : 'delivery-order');
       link.click();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (downloadError) {
       setError(downloadError instanceof Error ? downloadError.message : 'Unable to download container document.');
     }
@@ -366,7 +370,7 @@ export default function ContainerForecast({ historyMode = false }: { historyMode
               <div className="container-forecast-record-details">
                 <p>Qty: 1 container · Carrier type: {carrierTypeLabel(record.carrierType)}</p>
                 <section><h4>Load & destination</h4><dl className="container-forecast-detail-grid"><div><dt>Customer</dt><dd>{record.customer || '—'}</dd></div><div><dt>Commodity</dt><dd>{record.commodity || '—'}</dd></div><div><dt>Drop-off</dt><dd>{record.dropOffLocation || '—'}</dd></div><div><dt>Chassis</dt><dd>{record.chassis || '—'}</dd></div><div><dt>Weight</dt><dd>{record.weight == null ? '—' : `${record.weight} lb`}</dd></div><div><dt>Overweight permit</dt><dd>{isChecked(record.overweightPermit) ? `Yes · ${record.permitNumber || 'No permit number'}` : 'No'}</dd></div><div><dt>ND/NT number</dt><dd>{record.ndNtNumber || '—'}</dd></div></dl></section>
-                <section><h4>Dispatch & timing</h4><dl className="container-forecast-detail-grid"><div><dt>Carrier</dt><dd>{record.carrier || '—'}</dd></div><div><dt>Driver / load</dt><dd>{record.driverLoad || '—'}</dd></div><div><dt>Pickup number / SCAC</dt><dd>{record.pickupNumber || '—'}<small>{record.pickupScac || 'SCAC not set'}</small></dd></div><div><dt>Port appointment</dt><dd>{record.portAppointmentNumber || '—'}</dd></div><div><dt>Vessel ETA</dt><dd>{displayDate(record.vesselEta)}</dd></div><div><dt>Delivery ETA</dt><dd>{displayDate(record.deliveryEta)}</dd></div><div><dt>Full pickup LFD</dt><dd>{displayDate(record.fullPickupLastFreeDay)}</dd></div><div><dt>Empty return LFD</dt><dd>{displayDate(record.emptyLastFreeDay || record.emptyReturnDate)}<small>{record.emptyReturnDriver || 'No return driver assigned'}</small></dd></div></dl></section>
+                <section><h4>Dispatch & timing</h4><dl className="container-forecast-detail-grid"><div><dt>Carrier</dt><dd>{record.carrier || '—'}</dd></div><div><dt>Driver / load</dt><dd>{record.driverLoad || '—'}</dd></div><div><dt>Pickup number / Terminal</dt><dd>{record.pickupNumber || '—'}<small>{record.pickupScac || 'Terminal not set'}</small></dd></div><div><dt>Port appointment</dt><dd>{record.portAppointmentNumber || '—'}</dd></div><div><dt>Vessel ETA</dt><dd>{displayDate(record.vesselEta)}</dd></div><div><dt>Delivery ETA</dt><dd>{displayDate(record.deliveryEta)}</dd></div><div><dt>Full pickup LFD</dt><dd>{displayDate(record.fullPickupLastFreeDay)}</dd></div><div><dt>Empty return LFD</dt><dd>{displayDate(record.emptyLastFreeDay || record.emptyReturnDate)}<small>{record.emptyReturnDriver || 'No return driver assigned'}</small></dd></div></dl></section>
                 <section><h4>Rates & documents</h4><dl className="container-forecast-detail-grid"><div><dt>Ratecon number</dt><dd>{record.rateconNumber || '—'}</dd></div><div><dt>Rate</dt><dd>{record.rateAmount == null ? '—' : `$${Number(record.rateAmount).toFixed(2)}`}</dd></div><div><dt>Add-on charge</dt><dd>{record.addonCharge == null ? '—' : `$${Number(record.addonCharge).toFixed(2)}`}</dd></div></dl></section>
               </div>
               <div className="container-forecast-actions">{record.tirDocumentFile && <button type="button" onClick={() => void downloadDocument(record, 'tir')}>TIR</button>}{record.deliveryOrderFile && <button type="button" onClick={() => void downloadDocument(record, 'delivery-order')}>Delivery Order</button>}<button type="button" onClick={() => void handlePrint(record)}>Print</button></div>
@@ -375,7 +379,7 @@ export default function ContainerForecast({ historyMode = false }: { historyMode
         ) : (
           <div className="container-forecast-sheet-wrap">
             <table className="container-forecast-sheet">
-              <thead><tr><th>Vessel ETA</th><th>Container</th><th>Qty</th><th>Vessel / SSL</th><th>Customer / Commodity</th><th>Drop-off</th><th>Carrier Type / Name / Driver</th><th>Chassis / Weight</th><th>OW / Permit #</th><th>ND/NT #</th><th>Ratecon / Rate / Add-on</th><th>Pickup / SCAC</th><th>Port Appt</th><th>Delivery ETA</th><th>Full Pickup LFD</th><th>Empty Return LFD</th><th>Release</th><th>Dispatch</th><th>Documents / Actions</th></tr></thead>
+              <thead><tr><th>Vessel ETA</th><th>Container</th><th>Qty</th><th>Vessel / SSL</th><th>Customer / Commodity</th><th>Drop-off</th><th>Carrier Type / Name / Driver</th><th>Chassis / Weight</th><th>OW / Permit #</th><th>ND/NT #</th><th>Ratecon / Rate / Add-on</th><th>Pickup / Terminal</th><th>Port Appt</th><th>Delivery ETA</th><th>Full Pickup LFD</th><th>Empty Return LFD</th><th>Release</th><th>Dispatch</th><th>Documents / Actions</th></tr></thead>
               <tbody>{displayedRecords.map((record) => <tr key={record.id}>
                 <td>{displayDate(record.vesselEta)}</td><td className="container-forecast-sheet-container">{record.containerNumber}</td><td>1</td>
                 <td>{record.vessel}<small>{record.steamshipLine || 'SSL not set'}</small></td>
@@ -426,7 +430,7 @@ export default function ContainerForecast({ historyMode = false }: { historyMode
               <label>Ratecon #<input value={text(form.rateconNumber)} onChange={(event) => updateForm('rateconNumber', event.target.value)} /></label>
               <label>Rate $<input type="number" min="0" step="0.01" value={form.rateAmount} onChange={(event) => updateForm('rateAmount', event.target.value)} /></label>
               <label>P/U #<input value={text(form.pickupNumber)} onChange={(event) => updateForm('pickupNumber', event.target.value)} /></label>
-              <label>SCAC (Holt)<input value={text(form.pickupScac)} onChange={(event) => updateForm('pickupScac', event.target.value.toUpperCase())} /></label>
+              <label>Terminal<input value={text(form.pickupScac)} onChange={(event) => updateForm('pickupScac', event.target.value.toUpperCase())} /></label>
               <label>Driver / Load<input value={text(form.driverLoad)} onChange={(event) => updateForm('driverLoad', event.target.value)} /></label>
               <label>Port Appt # (Full)<input value={text(form.portAppointmentNumber)} onChange={(event) => updateForm('portAppointmentNumber', event.target.value)} /></label>
               <label>Delivery ETA<input type="datetime-local" value={text(form.deliveryEta)} onChange={(event) => updateForm('deliveryEta', event.target.value)} /></label>

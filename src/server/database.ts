@@ -2060,16 +2060,28 @@ export class DatabaseService implements IDatabaseService {
   }
 
   async saveDockCheckerUpload(filename: string, data: Buffer, mimeType: string) {
+    await this.saveDispatchDocument(filename, data, mimeType);
+  }
+
+  async getDockCheckerUpload(filename: string) {
+    return this.getDispatchDocument(filename);
+  }
+
+  async saveDispatchDocument(filename: string, data: Buffer, mimeType: string) {
     this.db.prepare(
       'INSERT INTO dock_checker_uploads (filename, data, mimeType, createdAt) VALUES (?, ?, ?, ?)'
     ).run(filename, data, mimeType, new Date().toISOString());
   }
 
-  async getDockCheckerUpload(filename: string) {
+  async getDispatchDocument(filename: string) {
     const row = this.db.prepare(
       'SELECT data, mimeType FROM dock_checker_uploads WHERE filename = ?'
     ).get(filename) as { data?: Buffer; mimeType?: string } | undefined;
     return row?.data ? { data: row.data, mimeType: row.mimeType || 'application/octet-stream' } : null;
+  }
+
+  async deleteDispatchDocument(filename: string) {
+    this.db.prepare('DELETE FROM dock_checker_uploads WHERE filename = ?').run(filename);
   }
 
   createCustomerScheduleRequest(request: { customer: string; requestedDate: string; orderNumber: string; commodity: string; quantity: number; contactName?: string; contactEmail?: string; notes?: string }) {

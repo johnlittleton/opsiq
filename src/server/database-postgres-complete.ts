@@ -2169,19 +2169,31 @@ export class DatabaseService implements IDatabaseService {
   }
 
   async saveDockCheckerUpload(filename: string, data: Buffer, mimeType: string) {
+    await this.saveDispatchDocument(filename, data, mimeType);
+  }
+
+  async getDockCheckerUpload(filename: string) {
+    return this.getDispatchDocument(filename);
+  }
+
+  async saveDispatchDocument(filename: string, data: Buffer, mimeType: string) {
     await this.pool.query(
       'INSERT INTO dock_checker_uploads (filename, data, mime_type, created_at) VALUES ($1, $2, $3, $4)',
       [filename, data, mimeType, getLocalISOString()]
     );
   }
 
-  async getDockCheckerUpload(filename: string) {
+  async getDispatchDocument(filename: string) {
     const result = await this.pool.query(
       'SELECT data, mime_type FROM dock_checker_uploads WHERE filename = $1',
       [filename]
     );
     const row = result.rows[0];
     return row ? { data: row.data, mimeType: row.mime_type } : null;
+  }
+
+  async deleteDispatchDocument(filename: string) {
+    await this.pool.query('DELETE FROM dock_checker_uploads WHERE filename = $1', [filename]);
   }
 
   async getCustomerPortalAccounts() {

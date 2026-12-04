@@ -29,7 +29,7 @@ const PRINT_FIELDS: Array<[string, string]> = [
   ['Ratecon #', 'rateconNumber'],
   ['Rate $', 'rateAmount'],
   ['P/U #', 'pickupNumber'],
-  ['SCAC (Holt)', 'pickupScac'],
+  ['Terminal', 'pickupScac'],
   ['Driver / Load', 'driverLoad'],
   ['Port Appointment #', 'portAppointmentNumber'],
   ['Delivery ETA', 'deliveryEta'],

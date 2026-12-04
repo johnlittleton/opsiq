@@ -3685,13 +3685,12 @@ app.post('/api/dispatch/container-forecasts/:id/documents/:type', dispatchDocume
     if (!records.some((record: any) => Number(record.id) === id)) return res.status(404).json({ error: 'Container forecast not found.' });
     const safeOriginal = String(req.file.originalname || 'document').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100);
     const filename = `${id}-${type}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeOriginal}`;
-    const filePath = path.join(dispatchDocumentsDir, filename);
-    await fs.promises.writeFile(filePath, req.file.buffer, { flag: 'wx' });
+    await db.saveDispatchDocument(filename, req.file.buffer, req.file.mimetype || 'application/octet-stream');
     const field = type === 'tir' ? 'tirDocumentFile' : 'deliveryOrderFile';
     try {
       await db.updateContainerForecast(id, { [field]: filename }, user.name);
     } catch (error) {
-      await fs.promises.unlink(filePath).catch(() => undefined);
+      await db.deleteDispatchDocument(filename);
       throw error;
     }
     res.json({ filename, originalName: safeOriginal });
@@ -3711,9 +3710,19 @@ app.get('/api/dispatch/container-forecasts/:id/documents/:type', async (req, res
     const record = records.find((entry: any) => Number(entry.id) === id);
     const filename = type === 'tir' ? record?.tirDocumentFile : record?.deliveryOrderFile;
     if (!filename) return res.status(404).json({ error: 'No document has been uploaded.' });
-    const filePath = path.join(dispatchDocumentsDir, path.basename(String(filename)));
-    if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'The saved document file is unavailable.' });
-    res.download(filePath, path.basename(String(filename)).replace(/^\d+-(tir|delivery-order)-\d+-[a-z0-9]+-/i, ''));
+    const storedName = path.basename(String(filename));
+    const downloadName = storedName.replace(/^\d+-(tir|delivery-order)-\d+-[a-z0-9]+-/i, '') || 'container-document';
+    const upload = await db.getDispatchDocument(storedName);
+    if (upload) {
+      res.setHeader('Content-Type', upload.mimeType || 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${downloadName.replace(/["\\]/g, '_')}"`);
+      return res.send(Buffer.from(upload.data));
+    }
+    const legacyPath = path.join(dispatchDocumentsDir, storedName);
+    if (!fs.existsSync(legacyPath)) {
+      return res.status(404).json({ error: 'This document is not available in storage. If it was uploaded before the storage fix, please upload it again.' });
+    }
+    res.download(legacyPath, downloadName);
   } catch (error: any) {
     res.status(500).json({ error: error?.message || 'Failed to retrieve document.' });
   }
