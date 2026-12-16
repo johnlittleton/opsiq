@@ -9,7 +9,12 @@ export const PRODUCTION_LINES = [
   { id: 8, name: 'RG1' },
   { id: 9, name: 'RG2' },
   { id: 10, name: 'Support Team' },
+  { id: 11, name: 'Cherry Line' },
+  { id: 12, name: 'Kiwi Line' },
 ] as const;
+
+export const isProductionLineId = (lineId: number) =>
+  PRODUCTION_LINES.some((line) => line.id === lineId);
 
 export interface ProductionLineScanHistoryItem {
   date: string;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { API_BASE } from '../services/config';
-import { productionLineName, type ProductionLineScanHistoryItem } from '../data/productionLines';
+import { productionLineName, type ProductionLineScanHistoryItem } from '../../shared/productionLines';
 import './ProductionLineScan.css';
 
 const localDateString = (date: Date) => {

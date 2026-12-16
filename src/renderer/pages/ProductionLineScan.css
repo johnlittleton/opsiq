@@ -27,6 +27,7 @@
 
 .line-scan-home-button,
 .line-scan-history-button,
+.line-scan-print-button,
 .line-scan-input-row button,
 .line-scan-page-confirm button {
   min-height: 42px;
@@ -183,6 +184,11 @@
 }
 
 .line-scan-input-row button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.line-scan-print-button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }

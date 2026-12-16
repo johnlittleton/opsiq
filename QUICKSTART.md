@@ -63,6 +63,9 @@ Dock Dashboard does not display the Dock Alerts overlay. Offline/blocked entries
 #### Tin Cat Scans
 Scanned Tin Cats automatically display in numerical barcode order (1, 2, 3, 10, 20), regardless of scanning order. History and printed reports use the same order. Original barcode numbers, scan times, and correction history are retained.
 
+#### Line Scan
+Select **Cherry Line** or **Kiwi Line** to assign production employees, just as with the existing lines. Assignments and moves appear in Scan History. Select a line and **Print / Save PDF** to print its current employees and scan events for the selected date, or choose Save as PDF in the print dialog.
+
 #### Pallet Scanning and Inventory Tracking
 Inventory Control has two tools: **Pallet Scanning** and **Inventory Tracking**.
 

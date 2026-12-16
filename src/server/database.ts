@@ -3033,14 +3033,14 @@ export class DatabaseService implements IDatabaseService {
     `).all(date) as any[];
   }
 
-  getProductionLineScanHistory(date: string): any[] {
+  getProductionLineScanHistory(date: string, lineId?: number): any[] {
     return this.db.prepare(`
       SELECT date, employeeId, employeeName, action, fromLineId, toLineId, scanCode, scannedAt
       FROM production_line_scan_history
-      WHERE date = ?
+      WHERE date = ? ${lineId === undefined ? '' : 'AND (fromLineId = ? OR toLineId = ?)'}
       ORDER BY scannedAt DESC, id DESC
-      LIMIT 500
-    `).all(date) as any[];
+      ${lineId === undefined ? 'LIMIT 500' : ''}
+    `).all(...(lineId === undefined ? [date] : [date, lineId, lineId])) as any[];
   }
 
   assignProductionEmployeeToLine(data: { date: string; employeeId: string; employeeName: string; lineId: number; scanCode?: string }): any {

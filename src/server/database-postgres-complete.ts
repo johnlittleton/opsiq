@@ -3303,14 +3303,14 @@ export class DatabaseService implements IDatabaseService {
     return this.toCamelCase(result.rows);
   }
 
-  async getProductionLineScanHistory(date: string): Promise<any[]> {
+  async getProductionLineScanHistory(date: string, lineId?: number): Promise<any[]> {
     const result = await this.pool.query(`
       SELECT date, employee_id, employee_name, action, from_line_id, to_line_id, scan_code, scanned_at
       FROM production_line_scan_history
-      WHERE date = $1
+      WHERE date = $1 ${lineId === undefined ? '' : 'AND (from_line_id = $2 OR to_line_id = $2)'}
       ORDER BY scanned_at DESC, id DESC
-      LIMIT 500
-    `, [date]);
+      ${lineId === undefined ? 'LIMIT 500' : ''}
+    `, lineId === undefined ? [date] : [date, lineId]);
     return this.toCamelCase(result.rows);
   }
 

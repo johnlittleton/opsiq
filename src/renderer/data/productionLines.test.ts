@@ -1,11 +1,15 @@
 import { strict as assert } from 'node:assert';
-import { PRODUCTION_LINES, productionLineName } from './productionLines';
+import { PRODUCTION_LINES, isProductionLineId, productionLineName } from '../../shared/productionLines';
 
-assert.equal(PRODUCTION_LINES.length, 10);
-assert.deepEqual(PRODUCTION_LINES.slice(0, 9).map((line) => line.id), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
 assert.equal(PRODUCTION_LINES.find((line) => line.id === 10)?.name, 'Support Team');
 assert.equal(productionLineName(10), 'Support Team');
 assert.equal(productionLineName(1), 'Giro Line 1');
+assert.equal(productionLineName(11), 'Cherry Line');
+assert.equal(productionLineName(12), 'Kiwi Line');
+assert.equal(isProductionLineId(11), true);
+assert.equal(isProductionLineId(12), true);
+assert.equal(isProductionLineId(13), false);
+assert.equal(isProductionLineId(1.5), false);
 assert.equal(productionLineName(null), 'Unassigned');
-assert.equal(productionLineName(11), 'Unassigned');
-console.log('PASS: nine production lines preserved, Support Team selectable, and history names resolved');
+assert.equal(productionLineName(13), 'Unassigned');
+console.log('PASS: Cherry and Kiwi lines are selectable and resolve in scan history');

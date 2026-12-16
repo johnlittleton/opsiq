@@ -3,18 +3,12 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { API_BASE } from '../services/config';
 import { useKioskEmployees } from '../hooks/useKioskEmployees';
 import './ProductionLineScan.css';
-import { PRODUCTION_LINES, productionLineName } from '../data/productionLines';
+import { PRODUCTION_LINES, productionLineName } from '../../shared/productionLines';
 import { findLineScanEmployee } from '../data/lineScanEmployee';
+import { buildLineScanReport, type LineAssignment } from '../data/lineScanReport';
+import type { ProductionLineScanHistoryItem } from '../../shared/productionLines';
 
 const LINES = PRODUCTION_LINES;
-
-interface LineAssignment {
-  date: string;
-  employeeId: string;
-  employeeName: string;
-  lineId: number;
-  assignedAt: string;
-}
 
 const localDateString = (date: Date) => {
   const year = date.getFullYear();
@@ -38,6 +32,7 @@ export default function ProductionLineScan() {
   const [badgeCode, setBadgeCode] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [pendingMove, setPendingMove] = useState<{ employee: (typeof employees)[number]; fromLineId: number } | null>(null);
   const badgeInputRef = useRef<HTMLInputElement>(null);
 
@@ -117,6 +112,44 @@ export default function ProductionLineScan() {
     await assignEmployee(employee, selectedLineId, null, scannedCode);
   };
 
+  const printLineReport = async () => {
+    const date = selectedDate;
+    const lineId = selectedLineId;
+    const printWindow = window.electron?.printHTML ? null : window.open('', '_blank', 'width=1200,height=800');
+    if (!window.electron?.printHTML && !printWindow) {
+      setMessage('Allow pop-ups to print the line report.');
+      return;
+    }
+    setPrinting(true);
+    setMessage('');
+    try {
+      const [assignmentsResponse, historyResponse] = await Promise.all([
+        fetch(`${API_BASE}/api/production/line-assignments?date=${encodeURIComponent(date)}`),
+        fetch(`${API_BASE}/api/production/line-scan-history?date=${encodeURIComponent(date)}&lineId=${lineId}`),
+      ]);
+      if (!assignmentsResponse.ok || !historyResponse.ok) throw new Error('Could not load line assignments and scan history for printing.');
+      const current: LineAssignment[] = await assignmentsResponse.json();
+      const history: ProductionLineScanHistoryItem[] = await historyResponse.json();
+      if (!Array.isArray(current) || !Array.isArray(history)) throw new Error('The server returned an invalid line report.');
+      const html = buildLineScanReport(date, lineId, current, history);
+      if (window.electron?.printHTML) {
+        const result = await window.electron.printHTML(html);
+        if (!result.success) throw new Error(result.error || 'Unable to print the line report.');
+      } else if (printWindow) {
+        printWindow.document.open();
+        printWindow.document.write(html);
+        printWindow.document.close();
+        printWindow.focus();
+        window.setTimeout(() => printWindow.print(), 250);
+      }
+    } catch (error) {
+      printWindow?.close();
+      setMessage(error instanceof Error ? error.message : 'Unable to print the line report.');
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   return (
     <main className="production-line-scan-page">
       <header className="line-scan-page-header">
@@ -191,6 +224,9 @@ export default function ProductionLineScan() {
           <strong>{lineName(selectedLineId)}</strong>
           <b>{assignments.filter((assignment) => assignment.lineId === selectedLineId).length}</b>
           <small>employees assigned</small>
+          <button type="button" className="line-scan-print-button" disabled={printing} onClick={() => void printLineReport()}>
+            {printing ? 'Preparing report...' : 'Print / Save PDF'}
+          </button>
         </aside>
       </section>
 

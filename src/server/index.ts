@@ -13,6 +13,7 @@ import { db } from './db-factory';
 import { FacService, createFacRouter } from './facService';
 import { createDockRequestRouter } from './dockRequests';
 import { isCarrierType } from '../shared/containerForecast';
+import { isProductionLineId } from '../shared/productionLines';
 import { CameraCounterEvent, CameraEdgeStore, CameraEdgeStoreError } from './camera-edge-store';
 import { ArgusCompatError, ArgusCompatService } from './argus-compat-service';
 import { WindowCaptureError, WindowCaptureService } from './window-capture-service';
@@ -3871,7 +3872,11 @@ app.get('/api/production/line-scan-history', async (req, res) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return res.status(400).json({ error: 'A valid production date is required' });
     }
-    res.json(await db.getProductionLineScanHistory(date));
+    const lineId = req.query.lineId === undefined ? undefined : Number(req.query.lineId);
+    if (lineId !== undefined && !isProductionLineId(lineId)) {
+      return res.status(400).json({ error: 'A valid production line is required' });
+    }
+    res.json(await db.getProductionLineScanHistory(date, lineId));
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to load line scan history' });
   }
@@ -3882,7 +3887,7 @@ app.post('/api/production/line-assignments', async (req, res) => {
     const date = String(req.body?.date || '').trim();
     const employeeId = String(req.body?.employeeId || '').trim().toUpperCase();
     const lineId = Number(req.body?.lineId);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !employeeId || !Number.isInteger(lineId) || lineId < 1 || lineId > 10) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !employeeId || !isProductionLineId(lineId)) {
       return res.status(400).json({ error: 'Valid date, Production labor kiosk employee, and production line or Support Team are required' });
     }
 
