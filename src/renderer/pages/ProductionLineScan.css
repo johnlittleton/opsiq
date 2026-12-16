@@ -46,9 +46,8 @@
 }
 
 .line-scan-history-button {
-  grid-column: 2 / 4;
+  grid-column: 3;
   justify-self: end;
-  margin-top: -10px;
 }
 
 .line-scan-eyebrow {
@@ -84,6 +83,7 @@
 .line-scan-date {
   display: grid;
   gap: 5px;
+  min-width: 0;
   color: var(--scan-muted);
   font-size: 0.76rem;
   font-weight: 700;
@@ -92,6 +92,8 @@
 .line-scan-date input,
 .line-scan-workspace select,
 .line-scan-input-row input {
+  box-sizing: border-box;
+  min-width: 0;
   min-height: 42px;
   border: 1px solid #52646b;
   border-radius: 4px;
@@ -268,13 +270,13 @@
 
 .line-scan-lines-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .line-scan-line-card {
   min-width: 0;
-  padding: 10px 12px;
+  padding: 4px 10px;
 }
 
 .line-scan-line-card.is-selected {
@@ -285,6 +287,7 @@
 .line-scan-line-select {
   display: flex;
   width: 100%;
+  min-height: 40px;
   align-items: center;
   justify-content: space-between;
   border: 0;
@@ -436,7 +439,7 @@
 
 @media (max-width: 850px) {
   .line-scan-lines-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -490,7 +493,7 @@
   }
 
   .line-scan-lines-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .line-scan-section-heading {
@@ -499,5 +502,11 @@
 
   .line-scan-section-heading > span {
     text-align: right;
+  }
+}
+
+@media (max-width: 360px) {
+  .line-scan-lines-grid {
+    grid-template-columns: 1fr;
   }
 }
