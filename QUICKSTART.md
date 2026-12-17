@@ -64,7 +64,9 @@ Dock Dashboard does not display the Dock Alerts overlay. Offline/blocked entries
 Scanned Tin Cats automatically display in numerical barcode order (1, 2, 3, 10, 20), regardless of scanning order. History and printed reports use the same order. Original barcode numbers, scan times, and correction history are retained.
 
 #### Line Scan
-Select **Cherry Line** or **Kiwi Line** to assign production employees, just as with the existing lines. Assignments and moves appear in Scan History. Select a line and **Print / Save PDF** to print its current employees and scan events for the selected date, or choose Save as PDF in the print dialog.
+Select the production date and line, choose **Scan in / assign**, and scan an active labor kiosk employee's badge from any department. If a badge matches multiple employees, select the correct person. Moving someone to another line requires confirmation.
+
+At the end of the run, select the same production date and line, choose **Scan out / end time**, and scan each employee's badge. For runs past midnight, keep the original production date selected. Scan History records start, move, and end events with their actual dates and times. **Print / Save PDF** includes the selected line's current employees and scan events for that production date.
 
 #### Pallet Scanning and Inventory Tracking
 Inventory Control has two tools: **Pallet Scanning** and **Inventory Tracking**.

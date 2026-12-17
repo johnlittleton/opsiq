@@ -89,6 +89,29 @@ function normalizeAnalyticsDateRange(startDate?: string, endDate?: string): { st
   };
 }
 
+export function migrateProductionLineScanDepartments(db: Database.Database): void {
+  const assignmentColumns = db.pragma('table_info(production_line_assignments)') as { name: string }[];
+  if (!assignmentColumns.some(column => column.name === 'department')) {
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE production_line_assignments_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, employeeId TEXT NOT NULL,
+          employeeName TEXT NOT NULL, department TEXT NOT NULL DEFAULT 'production',
+          lineId INTEGER NOT NULL, assignedAt TEXT NOT NULL, UNIQUE(date, department, employeeId)
+        );
+        INSERT INTO production_line_assignments_new (id, date, employeeId, employeeName, lineId, assignedAt)
+          SELECT id, date, employeeId, employeeName, lineId, assignedAt FROM production_line_assignments;
+        DROP TABLE production_line_assignments;
+        ALTER TABLE production_line_assignments_new RENAME TO production_line_assignments;
+      `);
+    })();
+  }
+  const historyColumns = db.pragma('table_info(production_line_scan_history)') as { name: string }[];
+  if (!historyColumns.some(column => column.name === 'department')) {
+    db.exec("ALTER TABLE production_line_scan_history ADD COLUMN department TEXT NOT NULL DEFAULT 'production'");
+  }
+}
+
 export class DatabaseService implements IDatabaseService {
   private db: Database.Database;
   private facService?: FacService;
@@ -426,9 +449,10 @@ export class DatabaseService implements IDatabaseService {
         date TEXT NOT NULL,
         employeeId TEXT NOT NULL,
         employeeName TEXT NOT NULL,
+        department TEXT NOT NULL DEFAULT 'production',
         lineId INTEGER NOT NULL,
         assignedAt TEXT NOT NULL,
-        UNIQUE(date, employeeId)
+        UNIQUE(date, department, employeeId)
       );
 
       CREATE TABLE IF NOT EXISTS production_line_scan_history (
@@ -436,6 +460,7 @@ export class DatabaseService implements IDatabaseService {
         date TEXT NOT NULL,
         employeeId TEXT NOT NULL,
         employeeName TEXT NOT NULL,
+        department TEXT NOT NULL DEFAULT 'production',
         action TEXT NOT NULL,
         fromLineId INTEGER,
         toLineId INTEGER,
@@ -1255,6 +1280,8 @@ export class DatabaseService implements IDatabaseService {
     }
 
     this.db.prepare('UPDATE kiosk_employees SET isActive = 1 WHERE isActive IS NULL').run();
+
+    migrateProductionLineScanDepartments(this.db);
 
     const kioskEmployeeCount = this.db.prepare('SELECT COUNT(*) as count FROM kiosk_employees').get() as { count: number };
     if (kioskEmployeeCount.count === 0) {
@@ -3026,7 +3053,7 @@ export class DatabaseService implements IDatabaseService {
 
   getProductionLineAssignments(date: string): any[] {
     return this.db.prepare(`
-      SELECT date, employeeId, employeeName, lineId, assignedAt
+      SELECT date, employeeId, employeeName, department, lineId, assignedAt
       FROM production_line_assignments
       WHERE date = ?
       ORDER BY lineId ASC, employeeName ASC
@@ -3035,69 +3062,69 @@ export class DatabaseService implements IDatabaseService {
 
   getProductionLineScanHistory(date: string, lineId?: number): any[] {
     return this.db.prepare(`
-      SELECT date, employeeId, employeeName, action, fromLineId, toLineId, scanCode, scannedAt
+      SELECT date, employeeId, employeeName, department, action, fromLineId, toLineId, scanCode, scannedAt
       FROM production_line_scan_history
       WHERE date = ? ${lineId === undefined ? '' : 'AND (fromLineId = ? OR toLineId = ?)'}
       ORDER BY scannedAt DESC, id DESC
-      ${lineId === undefined ? 'LIMIT 500' : ''}
     `).all(...(lineId === undefined ? [date] : [date, lineId, lineId])) as any[];
   }
 
-  assignProductionEmployeeToLine(data: { date: string; employeeId: string; employeeName: string; lineId: number; scanCode?: string }): any {
-    const existing = this.db.prepare(`
-      SELECT lineId FROM production_line_assignments WHERE date = ? AND employeeId = ?
-    `).get(data.date, data.employeeId) as { lineId: number } | undefined;
-    const assignedAt = getLocalISOString();
+  assignProductionEmployeeToLine(data: { date: string; employeeId: string; employeeName: string; department: string; lineId: number; expectedLineId: number | null; scanCode?: string }): any {
     const saveAssignment = this.db.transaction(() => {
+      const existing = this.db.prepare(`
+        SELECT lineId FROM production_line_assignments WHERE date = ? AND department = ? AND employeeId = ?
+      `).get(data.date, data.department, data.employeeId) as { lineId: number } | undefined;
+      if ((existing?.lineId ?? null) !== data.expectedLineId) return null;
+      const assignedAt = getLocalISOString();
       this.db.prepare(`
-      INSERT INTO production_line_assignments (date, employeeId, employeeName, lineId, assignedAt)
-      VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(date, employeeId) DO UPDATE SET
+      INSERT INTO production_line_assignments (date, employeeId, employeeName, department, lineId, assignedAt)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(date, department, employeeId) DO UPDATE SET
         employeeName = excluded.employeeName,
         lineId = excluded.lineId,
         assignedAt = excluded.assignedAt
-      `).run(data.date, data.employeeId, data.employeeName, data.lineId, assignedAt);
+      `).run(data.date, data.employeeId, data.employeeName, data.department, data.lineId, assignedAt);
 
       this.db.prepare(`
         INSERT INTO production_line_scan_history
-          (date, employeeId, employeeName, action, fromLineId, toLineId, scanCode, scannedAt)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          (date, employeeId, employeeName, department, action, fromLineId, toLineId, scanCode, scannedAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         data.date,
         data.employeeId,
         data.employeeName,
+        data.department,
         existing ? 'moved' : 'assigned',
         existing?.lineId ?? null,
         data.lineId,
         data.scanCode || null,
         assignedAt,
       );
+      return this.db.prepare(`
+        SELECT date, employeeId, employeeName, department, lineId, assignedAt
+        FROM production_line_assignments
+        WHERE date = ? AND department = ? AND employeeId = ?
+      `).get(data.date, data.department, data.employeeId);
     });
-    saveAssignment();
-
-    return this.db.prepare(`
-      SELECT date, employeeId, employeeName, lineId, assignedAt
-      FROM production_line_assignments
-      WHERE date = ? AND employeeId = ?
-    `).get(data.date, data.employeeId);
+    return saveAssignment();
   }
 
-  removeProductionLineAssignment(date: string, employeeId: string): boolean {
+  removeProductionLineAssignment(date: string, employeeId: string, department = 'production', expectedLineId?: number, scanCode?: string): boolean {
     const removeAssignment = this.db.transaction(() => {
       const assignment = this.db.prepare(`
-        SELECT employeeName, lineId FROM production_line_assignments WHERE date = ? AND employeeId = ?
-      `).get(date, employeeId) as { employeeName: string; lineId: number } | undefined;
-      if (!assignment) return false;
+        SELECT employeeName, lineId FROM production_line_assignments WHERE date = ? AND department = ? AND employeeId = ?
+      `).get(date, department, employeeId) as { employeeName: string; lineId: number } | undefined;
+      if (!assignment || (expectedLineId !== undefined && assignment.lineId !== expectedLineId)) return false;
 
       const removedAt = getLocalISOString();
       this.db.prepare(`
-        DELETE FROM production_line_assignments WHERE date = ? AND employeeId = ?
-      `).run(date, employeeId);
+        DELETE FROM production_line_assignments WHERE date = ? AND department = ? AND employeeId = ?
+      `).run(date, department, employeeId);
       this.db.prepare(`
         INSERT INTO production_line_scan_history
-          (date, employeeId, employeeName, action, fromLineId, toLineId, scannedAt)
-        VALUES (?, ?, ?, 'removed', ?, NULL, ?)
-      `).run(date, employeeId, assignment.employeeName, assignment.lineId, removedAt);
+          (date, employeeId, employeeName, department, action, fromLineId, toLineId, scanCode, scannedAt)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)
+      `).run(date, employeeId, assignment.employeeName, department, expectedLineId === undefined ? 'removed' : 'scanned_out', assignment.lineId, scanCode || null, removedAt);
       return true;
     });
     return removeAssignment();

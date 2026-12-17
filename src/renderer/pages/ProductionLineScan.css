@@ -217,6 +217,7 @@
 
 .line-scan-page-confirm > div {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

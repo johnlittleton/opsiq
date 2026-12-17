@@ -54,7 +54,7 @@ export default function ProductionLineScanHistory() {
 
   const formatTime = (timestamp: string) => {
     const parsed = new Date(timestamp);
-    return Number.isNaN(parsed.getTime()) ? timestamp : parsed.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    return Number.isNaN(parsed.getTime()) ? timestamp : parsed.toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
   };
 
   return (
@@ -98,17 +98,19 @@ export default function ProductionLineScanHistory() {
         ) : (
           <div className="line-scan-history-table-wrap" tabIndex={0} role="region" aria-label="Scan history results">
             <table className="line-scan-history-table">
-              <thead><tr><th>Time</th><th>Employee</th><th>Action</th><th>Line change</th><th>Badge</th></tr></thead>
+              <thead><tr><th>Date and time</th><th>Employee</th><th>Action</th><th>Line change</th><th>Badge</th></tr></thead>
               <tbody>
                 {filteredHistory.map((event, index) => (
                   <tr key={`${event.employeeId}-${event.scannedAt}-${index}`}>
                     <td>{formatTime(event.scannedAt)}</td>
-                    <td>{event.employeeName}<small>{event.employeeId}</small></td>
-                    <td><span className={`line-scan-event-tag is-${event.action}`}>{event.action}</span></td>
+                    <td>{event.employeeName}<small>{event.employeeId} · {event.department}</small></td>
+                    <td><span className={`line-scan-event-tag is-${event.action}`}>{event.action === 'assigned' ? 'Scan in / start' : event.action === 'scanned_out' ? 'Scan out / end' : event.action}</span></td>
                     <td>{event.action === 'assigned'
                       ? `Assigned to ${productionLineName(event.toLineId)}`
                       : event.action === 'moved'
                         ? `${productionLineName(event.fromLineId)} → ${productionLineName(event.toLineId)}`
+                        : event.action === 'scanned_out'
+                          ? `Scanned out of ${productionLineName(event.fromLineId)}`
                         : `Removed from ${productionLineName(event.fromLineId)}`}</td>
                     <td>{event.scanCode || '—'}</td>
                   </tr>

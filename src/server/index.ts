@@ -3886,22 +3886,23 @@ app.post('/api/production/line-assignments', async (req, res) => {
   try {
     const date = String(req.body?.date || '').trim();
     const employeeId = String(req.body?.employeeId || '').trim().toUpperCase();
+    const department = String(req.body?.department || 'production').trim().toLowerCase();
     const lineId = Number(req.body?.lineId);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !employeeId || !isProductionLineId(lineId)) {
-      return res.status(400).json({ error: 'Valid date, Production labor kiosk employee, and production line or Support Team are required' });
+      return res.status(400).json({ error: 'Valid date, labor kiosk employee, and production line or Support Team are required' });
     }
 
     const employees = await db.getKioskEmployees();
     const employee = employees.find((item: any) =>
-      String(item.department || '').trim().toLowerCase() === 'production'
+      String(item.department || '').trim().toLowerCase() === department
       && String(item.employeeId || '').trim().toUpperCase() === employeeId
     );
     if (!employee) {
-      return res.status(404).json({ error: 'Active employee not found in the Production labor kiosk roster' });
+      return res.status(404).json({ error: 'Active employee not found in the labor kiosk roster' });
     }
 
     const currentAssignments = await db.getProductionLineAssignments(date);
-    const currentAssignment = currentAssignments.find((item: any) => item.employeeId === employeeId);
+    const currentAssignment = currentAssignments.find((item: any) => item.employeeId === employeeId && item.department === department);
     const expectedLineId = req.body?.expectedLineId == null ? null : Number(req.body.expectedLineId);
     if ((currentAssignment?.lineId ?? null) !== expectedLineId) {
       return res.status(409).json({ error: 'Employee assignment changed. Refresh the line roster and scan again.' });
@@ -3911,12 +3912,32 @@ app.post('/api/production/line-assignments', async (req, res) => {
       date,
       employeeId,
       employeeName: employee.employeeName,
+      department,
       lineId,
+      expectedLineId,
       scanCode: String(req.body?.scanCode || '').trim().slice(0, 100),
     });
+    if (!assignment) return res.status(409).json({ error: 'Employee assignment changed. Refresh the line roster and scan again.' });
     res.json(assignment);
   } catch (error: any) {
     res.status(400).json({ error: error.message || 'Failed to assign employee to line' });
+  }
+});
+
+app.post('/api/production/line-scan-out', async (req, res) => {
+  try {
+    const date = String(req.body?.date || '').trim();
+    const employeeId = String(req.body?.employeeId || '').trim().toUpperCase();
+    const department = String(req.body?.department || '').trim().toLowerCase();
+    const lineId = Number(req.body?.lineId);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !employeeId || !department || !isProductionLineId(lineId)) {
+      return res.status(400).json({ error: 'Valid date, employee, department, and production line are required' });
+    }
+    const removed = await db.removeProductionLineAssignment(date, employeeId, department, lineId, String(req.body?.scanCode || '').trim().slice(0, 100));
+    if (!removed) return res.status(409).json({ error: 'Employee is no longer assigned to this line. Refresh and scan again.' });
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to scan employee out' });
   }
 });
 

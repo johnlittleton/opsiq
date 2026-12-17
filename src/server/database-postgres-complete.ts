@@ -1130,6 +1130,10 @@ export class DatabaseService implements IDatabaseService {
 
       await client.query('ALTER TABLE kiosk_employees ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true');
       await client.query('UPDATE kiosk_employees SET is_active = true WHERE is_active IS NULL');
+      await client.query("ALTER TABLE production_line_assignments ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'production'");
+      await client.query('ALTER TABLE production_line_assignments DROP CONSTRAINT IF EXISTS production_line_assignments_date_employee_id_key');
+      await client.query('CREATE UNIQUE INDEX IF NOT EXISTS idx_line_assignments_date_department_employee ON production_line_assignments (date, department, employee_id)');
+      await client.query("ALTER TABLE production_line_scan_history ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT 'production'");
 
       const kioskEmployeeCount = await client.query('SELECT COUNT(*) as count FROM kiosk_employees');
       if (kioskEmployeeCount.rows[0].count === '0') {
@@ -3295,7 +3299,7 @@ export class DatabaseService implements IDatabaseService {
 
   async getProductionLineAssignments(date: string): Promise<any[]> {
     const result = await this.pool.query(`
-      SELECT date, employee_id, employee_name, line_id, assigned_at
+      SELECT date, employee_id, employee_name, department, line_id, assigned_at
       FROM production_line_assignments
       WHERE date = $1
       ORDER BY line_id ASC, employee_name ASC
@@ -3305,51 +3309,66 @@ export class DatabaseService implements IDatabaseService {
 
   async getProductionLineScanHistory(date: string, lineId?: number): Promise<any[]> {
     const result = await this.pool.query(`
-      SELECT date, employee_id, employee_name, action, from_line_id, to_line_id, scan_code, scanned_at
+      SELECT date, employee_id, employee_name, department, action, from_line_id, to_line_id, scan_code, scanned_at
       FROM production_line_scan_history
       WHERE date = $1 ${lineId === undefined ? '' : 'AND (from_line_id = $2 OR to_line_id = $2)'}
       ORDER BY scanned_at DESC, id DESC
-      ${lineId === undefined ? 'LIMIT 500' : ''}
     `, lineId === undefined ? [date] : [date, lineId]);
     return this.toCamelCase(result.rows);
   }
 
-  async assignProductionEmployeeToLine(data: { date: string; employeeId: string; employeeName: string; lineId: number; scanCode?: string }): Promise<any> {
-    const existingResult = await this.pool.query(`
-      SELECT line_id FROM production_line_assignments WHERE date = $1 AND employee_id = $2
-    `, [data.date, data.employeeId]);
-    const existingLineId = existingResult.rows[0]?.line_id ?? null;
-    const assignedAt = getLocalISOString();
-    const result = await this.pool.query(`
-      INSERT INTO production_line_assignments (date, employee_id, employee_name, line_id, assigned_at)
-      VALUES ($1, $2, $3, $4, $5)
-      ON CONFLICT (date, employee_id) DO UPDATE SET
-        employee_name = EXCLUDED.employee_name,
-        line_id = EXCLUDED.line_id,
-        assigned_at = EXCLUDED.assigned_at
-      RETURNING date, employee_id, employee_name, line_id, assigned_at
-    `, [data.date, data.employeeId, data.employeeName, data.lineId, assignedAt]);
-    await this.pool.query(`
-      INSERT INTO production_line_scan_history
-        (date, employee_id, employee_name, action, from_line_id, to_line_id, scan_code, scanned_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-    `, [data.date, data.employeeId, data.employeeName, existingLineId == null ? 'assigned' : 'moved', existingLineId, data.lineId, data.scanCode || null, assignedAt]);
-    return this.toCamelCase(result.rows[0]);
+  async assignProductionEmployeeToLine(data: { date: string; employeeId: string; employeeName: string; department: string; lineId: number; expectedLineId: number | null; scanCode?: string }): Promise<any> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [data.date, `${data.department}:${data.employeeId}`]);
+      const existingResult = await client.query(`
+        SELECT line_id FROM production_line_assignments
+        WHERE date = $1 AND department = $2 AND employee_id = $3 FOR UPDATE
+      `, [data.date, data.department, data.employeeId]);
+      const existingLineId = existingResult.rows[0]?.line_id ?? null;
+      if (existingLineId !== data.expectedLineId) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      const assignedAt = getLocalISOString();
+      const result = await client.query(`
+        INSERT INTO production_line_assignments (date, employee_id, employee_name, department, line_id, assigned_at)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (date, department, employee_id) DO UPDATE SET
+          employee_name = EXCLUDED.employee_name,
+          line_id = EXCLUDED.line_id,
+          assigned_at = EXCLUDED.assigned_at
+        RETURNING date, employee_id, employee_name, department, line_id, assigned_at
+      `, [data.date, data.employeeId, data.employeeName, data.department, data.lineId, assignedAt]);
+      await client.query(`
+        INSERT INTO production_line_scan_history
+          (date, employee_id, employee_name, department, action, from_line_id, to_line_id, scan_code, scanned_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      `, [data.date, data.employeeId, data.employeeName, data.department, existingLineId == null ? 'assigned' : 'moved', existingLineId, data.lineId, data.scanCode || null, assignedAt]);
+      await client.query('COMMIT');
+      return this.toCamelCase(result.rows[0]);
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
-  async removeProductionLineAssignment(date: string, employeeId: string): Promise<boolean> {
+  async removeProductionLineAssignment(date: string, employeeId: string, department = 'production', expectedLineId?: number, scanCode?: string): Promise<boolean> {
     const removedAt = getLocalISOString();
     const result = await this.pool.query(`
-      DELETE FROM production_line_assignments WHERE date = $1 AND employee_id = $2
-      RETURNING employee_name, line_id
-    `, [date, employeeId]);
-    if (result.rows[0]) {
-      await this.pool.query(`
+      WITH removed AS (
+        DELETE FROM production_line_assignments
+        WHERE date = $1 AND employee_id = $2 AND department = $3 AND ($4::integer IS NULL OR line_id = $4)
+        RETURNING employee_name, line_id
+      )
         INSERT INTO production_line_scan_history
-          (date, employee_id, employee_name, action, from_line_id, scanned_at)
-        VALUES ($1, $2, $3, 'removed', $4, $5)
-      `, [date, employeeId, result.rows[0].employee_name, result.rows[0].line_id, removedAt]);
-    }
+          (date, employee_id, employee_name, department, action, from_line_id, scan_code, scanned_at)
+        SELECT $1, $2, employee_name, $3, $5, line_id, $6, $7 FROM removed
+        RETURNING id
+    `, [date, employeeId, department, expectedLineId ?? null, expectedLineId === undefined ? 'removed' : 'scanned_out', scanCode || null, removedAt]);
     return (result.rowCount || 0) > 0;
   }
 

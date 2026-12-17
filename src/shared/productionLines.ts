@@ -20,7 +20,8 @@ export interface ProductionLineScanHistoryItem {
   date: string;
   employeeId: string;
   employeeName: string;
-  action: 'assigned' | 'moved' | 'removed';
+  department: string;
+  action: 'assigned' | 'moved' | 'removed' | 'scanned_out';
   fromLineId: number | null;
   toLineId: number | null;
   scanCode?: string;
